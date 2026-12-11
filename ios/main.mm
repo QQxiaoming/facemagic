@@ -317,6 +317,7 @@
     PhotoCard *_targetCard;
     UIStackView *_photoStack;
     UIStackView *_resultSection;
+    GlassPanel *_modelPanel;
     UILabel *_emptyResultLabel;
     UIImageView *_resultView;
     UILabel *_status;
@@ -397,19 +398,20 @@
     _templateStatus.hidden = YES;
     [stack addArrangedSubview:_templateStatus];
 
-    GlassPanel *modelPanel = [GlassPanel new];
+    _modelPanel = [GlassPanel new];
+    _modelPanel.hidden = YES;
     UIStackView *modelStack = [UIStackView new];
     modelStack.axis = UILayoutConstraintAxisVertical;
     modelStack.spacing = 8;
     modelStack.translatesAutoresizingMaskIntoConstraints = NO;
-    [modelPanel.contentView addSubview:modelStack];
+    [_modelPanel.contentView addSubview:modelStack];
     [NSLayoutConstraint activateConstraints:@[
-        [modelStack.topAnchor constraintEqualToAnchor:modelPanel.contentView.topAnchor constant:16],
-        [modelStack.bottomAnchor constraintEqualToAnchor:modelPanel.contentView.bottomAnchor constant:-16],
-        [modelStack.leadingAnchor constraintEqualToAnchor:modelPanel.contentView.leadingAnchor constant:16],
-        [modelStack.trailingAnchor constraintEqualToAnchor:modelPanel.contentView.trailingAnchor constant:-16]
+        [modelStack.topAnchor constraintEqualToAnchor:_modelPanel.contentView.topAnchor constant:16],
+        [modelStack.bottomAnchor constraintEqualToAnchor:_modelPanel.contentView.bottomAnchor constant:-16],
+        [modelStack.leadingAnchor constraintEqualToAnchor:_modelPanel.contentView.leadingAnchor constant:16],
+        [modelStack.trailingAnchor constraintEqualToAnchor:_modelPanel.contentView.trailingAnchor constant:-16]
     ]];
-    [stack addArrangedSubview:modelPanel];
+    [stack addArrangedSubview:_modelPanel];
     UILabel *modelHeading = [self label:@"本地模型" style:UIFontTextStyleHeadline color:UIColor.labelColor];
     [modelStack addArrangedSubview:modelHeading];
     NSString *deviceName = UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad ? @"iPad" : @"iPhone";
@@ -792,8 +794,10 @@
         inDomain:NSUserDomainMask appropriateForURL:nil create:YES error:&error];
     _modelURL = documents ? [FaceProcessor modelDirectoryInDocumentsURL:documents error:&error] : nil;
     _modelsReady = _modelURL && [FaceProcessor validateModelDirectory:_modelURL error:&error];
-    _modelStatus.text = _modelsReady ? @"模型文件已就绪。" :
-        [NSString stringWithFormat:@"模型未就绪：%@", error.localizedDescription ?: @"无法检查模型文件夹。"];
+    _modelPanel.hidden = _modelsReady;
+    if (!_modelsReady) {
+        _modelStatus.text = [NSString stringWithFormat:@"模型未就绪：%@", error.localizedDescription ?: @"无法检查模型文件夹。"];
+    }
     error = nil;
     NSURL *templates = documents ? [TemplateStore directoryInDocumentsURL:documents error:&error] : nil;
     _templateStatus.hidden = templates != nil;
