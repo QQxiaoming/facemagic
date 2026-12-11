@@ -122,6 +122,8 @@ jobs:
           cp -R engine/build-ios/Release-iphoneos/FaceMagic.app "$RUNNER_TEMP/ipa/Payload/"
           test -x "$RUNNER_TEMP/ipa/Payload/FaceMagic.app/FaceMagic"
           test -f "$RUNNER_TEMP/ipa/Payload/FaceMagic.app/Info.plist"
+          test -f "$RUNNER_TEMP/ipa/Payload/FaceMagic.app/Assets.car"
+          test "$(plutil -extract CFBundleIcons.CFBundlePrimaryIcon.CFBundleIconName raw -o - "$RUNNER_TEMP/ipa/Payload/FaceMagic.app/Info.plist")" = AppIcon
           cd "$RUNNER_TEMP/ipa"
           zip -qry "$RUNNER_TEMP/FaceMagic.ipa" Payload
 

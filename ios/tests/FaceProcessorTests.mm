@@ -19,8 +19,26 @@ int main(void) {
             NSLog(@"Cannot create test directory: %@", error);
             return 1;
         }
+        NSURL *modelDirectory = [FaceProcessor modelDirectoryInDocumentsURL:directory error:&error];
+        BOOL isDirectory = NO;
+        if (!modelDirectory || ![modelDirectory.lastPathComponent isEqualToString:@"Models"] ||
+            ![files fileExistsAtPath:modelDirectory.path isDirectory:&isDirectory] || !isDirectory) {
+            NSLog(@"Model directory was not created: %@", error);
+            return 1;
+        }
+        NSURL *again = [FaceProcessor modelDirectoryInDocumentsURL:directory error:&error];
+        if (![again isEqual:modelDirectory]) {
+            NSLog(@"Existing model directory was not reused: %@", error);
+            return 1;
+        }
+        error = nil;
+        if ([FaceProcessor validateModelDirectory:modelDirectory error:&error] ||
+            ![error.localizedDescription containsString:@"yoloface_8n.onnx"]) {
+            NSLog(@"Missing model was not detected: %@", error);
+            return 1;
+        }
         UIImage *empty = [UIImage new];
-        UIImage *output = [FaceProcessor swapSource:empty target:empty modelURL:directory error:&error];
+        UIImage *output = [FaceProcessor swapSource:empty target:empty modelURL:modelDirectory error:&error];
         if (output || ![error.localizedDescription containsString:@"yoloface_8n.onnx"]) {
             NSLog(@"Missing model was not reported: %@", error);
             return 1;
@@ -28,14 +46,41 @@ int main(void) {
         NSArray<NSString *> *names = @[@"yoloface_8n.onnx", @"2dfan4.onnx",
             @"arcface_w600k_r50.onnx", @"inswapper_128_fp16.onnx", @"gfpgan_1.4.onnx"];
         for (NSString *name in names) {
-            if (![[NSData data] writeToURL:[directory URLByAppendingPathComponent:name]
+            if (![[NSData data] writeToURL:[modelDirectory URLByAppendingPathComponent:name]
                                    options:NSDataWritingAtomic error:&error]) {
                 NSLog(@"Cannot create test model: %@", error);
                 return 1;
             }
         }
         error = nil;
-        output = [FaceProcessor swapSource:empty target:empty modelURL:directory error:&error];
+        if (![FaceProcessor modelDirectoryInDocumentsURL:directory error:&error] ||
+            ![files fileExistsAtPath:[[modelDirectory URLByAppendingPathComponent:names.firstObject] path]]) {
+            NSLog(@"Reopening model directory removed existing models: %@", error);
+            return 1;
+        }
+        if (![FaceProcessor validateModelDirectory:modelDirectory error:&error]) {
+            NSLog(@"Complete model directory was rejected: %@", error);
+            return 1;
+        }
+        NSURL *modelFile = [modelDirectory URLByAppendingPathComponent:names.lastObject];
+        if (![files removeItemAtURL:modelFile error:&error] ||
+            ![files createDirectoryAtURL:modelFile withIntermediateDirectories:NO attributes:nil error:&error]) {
+            NSLog(@"Cannot create invalid model entry: %@", error);
+            return 1;
+        }
+        error = nil;
+        if ([FaceProcessor validateModelDirectory:modelDirectory error:&error] ||
+            ![error.localizedDescription containsString:names.lastObject]) {
+            NSLog(@"A directory was accepted as a model: %@", error);
+            return 1;
+        }
+        if (![files removeItemAtURL:modelFile error:&error] ||
+            ![[NSData data] writeToURL:modelFile options:NSDataWritingAtomic error:&error]) {
+            NSLog(@"Cannot restore test model: %@", error);
+            return 1;
+        }
+        error = nil;
+        output = [FaceProcessor swapSource:empty target:empty modelURL:modelDirectory error:&error];
         if (output || ![error.localizedDescription containsString:@"解码"]) {
             NSLog(@"Invalid image was not reported: %@", error);
             return 1;
@@ -46,9 +91,22 @@ int main(void) {
             [context fillRect:CGRectMake(0, 0, 8, 8)];
         }];
         error = nil;
-        output = [FaceProcessor swapSource:image target:image modelURL:directory error:&error];
+        output = [FaceProcessor swapSource:image target:image modelURL:modelDirectory error:&error];
         if (output || ![error.localizedDescription containsString:@"处理失败"]) {
             NSLog(@"Invalid model was not reported: %@", error);
+            return 1;
+        }
+        NSURL *blocked = [directory URLByAppendingPathComponent:@"blocked" isDirectory:YES];
+        error = nil;
+        if (![files createDirectoryAtURL:blocked withIntermediateDirectories:NO attributes:nil error:&error] ||
+            ![[NSData data] writeToURL:[blocked URLByAppendingPathComponent:@"Models"]
+                               options:NSDataWritingAtomic error:&error]) {
+            NSLog(@"Cannot create blocked model directory: %@", error);
+            return 1;
+        }
+        error = nil;
+        if ([FaceProcessor modelDirectoryInDocumentsURL:blocked error:&error] || !error) {
+            NSLog(@"Blocked model directory was not reported: %@", error);
             return 1;
         }
         if (![files removeItemAtURL:directory error:&error]) {

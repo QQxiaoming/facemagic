@@ -27,32 +27,48 @@ static cv::Mat DecodeImage(UIImage *image) {
 
 @implementation FaceProcessor
 
-+ (UIImage *)swapSource:(UIImage *)source target:(UIImage *)target
-               modelURL:(NSURL *)modelURL error:(NSError **)error {
-    if (!source || !target) {
-        if (error) *error = ProcessingError(@"请选择源照片和目标照片。");
++ (NSURL *)modelDirectoryInDocumentsURL:(NSURL *)documentsURL error:(NSError **)error {
+    NSURL *directory = [documentsURL URLByAppendingPathComponent:@"Models" isDirectory:YES];
+    if (![[NSFileManager defaultManager] createDirectoryAtURL:directory
+                                withIntermediateDirectories:YES attributes:nil error:error]) {
         return nil;
     }
+    return directory;
+}
+
++ (BOOL)validateModelDirectory:(NSURL *)modelURL error:(NSError **)error {
     if (!modelURL) {
-        if (error) *error = ProcessingError(@"请选择包含模型的文件夹。");
-        return nil;
+        if (error) *error = ProcessingError(@"模型文件夹不可用。");
+        return NO;
     }
     BOOL isDirectory = NO;
     if (![[NSFileManager defaultManager] fileExistsAtPath:modelURL.path isDirectory:&isDirectory] ||
         !isDirectory) {
         if (error) *error = ProcessingError(@"模型路径不是有效文件夹。");
-        return nil;
+        return NO;
     }
 
     NSArray<NSString *> *required = @[@"yoloface_8n.onnx", @"2dfan4.onnx",
         @"arcface_w600k_r50.onnx", @"inswapper_128_fp16.onnx", @"gfpgan_1.4.onnx"];
     for (NSString *name in required) {
         NSString *path = [[modelURL URLByAppendingPathComponent:name] path];
-        if (![[NSFileManager defaultManager] isReadableFileAtPath:path]) {
+        BOOL isModelDirectory = NO;
+        if (![[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&isModelDirectory] ||
+            isModelDirectory || ![[NSFileManager defaultManager] isReadableFileAtPath:path]) {
             if (error) *error = ProcessingError([NSString stringWithFormat:@"无法读取模型：%@", name]);
-            return nil;
+            return NO;
         }
     }
+    return YES;
+}
+
++ (UIImage *)swapSource:(UIImage *)source target:(UIImage *)target
+               modelURL:(NSURL *)modelURL error:(NSError **)error {
+    if (!source || !target) {
+        if (error) *error = ProcessingError(@"请选择源照片和目标照片。");
+        return nil;
+    }
+    if (![self validateModelDirectory:modelURL error:error]) return nil;
 
     try {
         cv::Mat sourceImage = DecodeImage(source);

@@ -3,6 +3,8 @@
 NS_ASSUME_NONNULL_BEGIN
 
 @interface FaceProcessor : NSObject
++ (nullable NSURL *)modelDirectoryInDocumentsURL:(NSURL *)documentsURL error:(NSError **)error;
++ (BOOL)validateModelDirectory:(NSURL *)modelURL error:(NSError **)error;
 + (nullable UIImage *)swapSource:(UIImage *)source
                           target:(UIImage *)target
                         modelURL:(NSURL *)modelURL
