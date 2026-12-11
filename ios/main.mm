@@ -3,6 +3,112 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import "FaceProcessor.h"
 
+@interface PhotoCard : UIControl
+- (instancetype)initWithTitle:(NSString *)title detail:(NSString *)detail symbol:(NSString *)symbol;
+- (void)setPhoto:(UIImage *)photo;
+@end
+
+@implementation PhotoCard {
+    NSString *_photoTitle;
+    UIImageView *_photoView;
+    UIView *_placeholder;
+}
+
+- (instancetype)initWithTitle:(NSString *)title detail:(NSString *)detail symbol:(NSString *)symbol {
+    self = [super initWithFrame:CGRectZero];
+    if (!self) return nil;
+    _photoTitle = [title copy];
+    self.isAccessibilityElement = YES;
+    self.accessibilityTraits = UIAccessibilityTraitButton;
+    self.accessibilityHint = @"轻点选择或更换照片。";
+
+    UIStackView *stack = [UIStackView new];
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.spacing = 10;
+    stack.userInteractionEnabled = NO;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [self addSubview:stack];
+    [NSLayoutConstraint activateConstraints:@[
+        [stack.topAnchor constraintEqualToAnchor:self.topAnchor],
+        [stack.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
+        [stack.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
+        [stack.trailingAnchor constraintEqualToAnchor:self.trailingAnchor]
+    ]];
+
+    UIView *preview = [UIView new];
+    preview.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
+    preview.layer.cornerRadius = 16;
+    preview.clipsToBounds = YES;
+    [preview.heightAnchor constraintEqualToConstant:180].active = YES;
+    [stack addArrangedSubview:preview];
+
+    _photoView = [UIImageView new];
+    _photoView.contentMode = UIViewContentModeScaleAspectFit;
+    _photoView.translatesAutoresizingMaskIntoConstraints = NO;
+    [preview addSubview:_photoView];
+    [NSLayoutConstraint activateConstraints:@[
+        [_photoView.topAnchor constraintEqualToAnchor:preview.topAnchor],
+        [_photoView.bottomAnchor constraintEqualToAnchor:preview.bottomAnchor],
+        [_photoView.leadingAnchor constraintEqualToAnchor:preview.leadingAnchor],
+        [_photoView.trailingAnchor constraintEqualToAnchor:preview.trailingAnchor]
+    ]];
+
+    UIStackView *placeholder = [UIStackView new];
+    placeholder.axis = UILayoutConstraintAxisVertical;
+    placeholder.alignment = UIStackViewAlignmentCenter;
+    placeholder.spacing = 8;
+    placeholder.translatesAutoresizingMaskIntoConstraints = NO;
+    UIImageView *icon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:symbol]];
+    icon.tintColor = UIColor.secondaryLabelColor;
+    icon.contentMode = UIViewContentModeScaleAspectFit;
+    icon.preferredSymbolConfiguration = [UIImageSymbolConfiguration configurationWithTextStyle:UIFontTextStyleTitle2];
+    UILabel *prompt = [UILabel new];
+    prompt.text = @"添加照片";
+    prompt.textColor = UIColor.secondaryLabelColor;
+    prompt.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
+    prompt.adjustsFontForContentSizeCategory = YES;
+    [placeholder addArrangedSubview:icon];
+    [placeholder addArrangedSubview:prompt];
+    [preview addSubview:placeholder];
+    [NSLayoutConstraint activateConstraints:@[
+        [placeholder.centerXAnchor constraintEqualToAnchor:preview.centerXAnchor],
+        [placeholder.centerYAnchor constraintEqualToAnchor:preview.centerYAnchor],
+        [placeholder.leadingAnchor constraintGreaterThanOrEqualToAnchor:preview.leadingAnchor constant:8],
+        [placeholder.trailingAnchor constraintLessThanOrEqualToAnchor:preview.trailingAnchor constant:-8]
+    ]];
+    _placeholder = placeholder;
+
+    UILabel *titleLabel = [UILabel new];
+    titleLabel.text = title;
+    titleLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
+    titleLabel.adjustsFontForContentSizeCategory = YES;
+    titleLabel.numberOfLines = 0;
+    UILabel *detailLabel = [UILabel new];
+    detailLabel.text = detail;
+    detailLabel.textColor = UIColor.secondaryLabelColor;
+    detailLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+    detailLabel.adjustsFontForContentSizeCategory = YES;
+    detailLabel.numberOfLines = 0;
+    [stack addArrangedSubview:titleLabel];
+    [stack addArrangedSubview:detailLabel];
+    [stack setCustomSpacing:2 afterView:titleLabel];
+    [self setPhoto:nil];
+    return self;
+}
+
+- (void)setPhoto:(UIImage *)photo {
+    _photoView.image = photo;
+    _placeholder.hidden = photo != nil;
+    self.accessibilityLabel = _photoTitle;
+    self.accessibilityValue = photo ? @"已选择照片" : @"未选择照片";
+}
+
+- (void)setHighlighted:(BOOL)highlighted {
+    [super setHighlighted:highlighted];
+    self.alpha = highlighted ? 0.65 : 1;
+}
+@end
+
 @interface MainViewController : UIViewController <PHPickerViewControllerDelegate, UIDocumentPickerDelegate>
 @end
 
@@ -14,76 +120,153 @@
     BOOL _modelAccess;
     BOOL _selectingSource;
     BOOL _busy;
-    UIImageView *_sourceView;
-    UIImageView *_targetView;
+    UIScrollView *_scroll;
+    PhotoCard *_sourceCard;
+    PhotoCard *_targetCard;
+    UIStackView *_photoStack;
+    UIStackView *_resultSection;
     UIImageView *_resultView;
     UILabel *_status;
-    UIButton *_sourceButton;
-    UIButton *_targetButton;
+    UIActivityIndicatorView *_activity;
     UIButton *_modelButton;
     UIButton *_processButton;
     UIButton *_shareButton;
 }
 
-- (UIButton *)button:(NSString *)title action:(SEL)action {
-    UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
-    [button setTitle:title forState:UIControlStateNormal];
-    button.titleLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
-    [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
-    return button;
-}
-
-- (UIImageView *)imageView {
-    UIImageView *view = [UIImageView new];
-    view.contentMode = UIViewContentModeScaleAspectFit;
-    view.backgroundColor = UIColor.secondarySystemBackgroundColor;
-    view.clipsToBounds = YES;
-    view.layer.cornerRadius = 8;
-    [view.heightAnchor constraintEqualToConstant:180].active = YES;
-    return view;
+- (UILabel *)label:(NSString *)text style:(UIFontTextStyle)style color:(UIColor *)color {
+    UILabel *label = [UILabel new];
+    label.text = text;
+    label.font = [UIFont preferredFontForTextStyle:style];
+    label.textColor = color;
+    label.adjustsFontForContentSizeCategory = YES;
+    label.numberOfLines = 0;
+    return label;
 }
 
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"FaceMagic";
-    self.view.backgroundColor = UIColor.systemBackgroundColor;
+    self.navigationController.navigationBar.prefersLargeTitles = YES;
+    self.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
 
     UIScrollView *scroll = [UIScrollView new];
+    _scroll = scroll;
     scroll.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:scroll];
     UIStackView *stack = [UIStackView new];
     stack.axis = UILayoutConstraintAxisVertical;
-    stack.spacing = 12;
+    stack.spacing = 20;
     stack.translatesAutoresizingMaskIntoConstraints = NO;
     [scroll addSubview:stack];
+    NSLayoutConstraint *preferredWidth = [stack.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor constant:-40];
+    preferredWidth.priority = UILayoutPriorityDefaultHigh;
     [NSLayoutConstraint activateConstraints:@[
         [scroll.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
         [scroll.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor],
         [scroll.leadingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor],
         [scroll.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor],
-        [stack.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor constant:20],
-        [stack.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor constant:-20],
-        [stack.leadingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor constant:20],
-        [stack.trailingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor constant:-20],
-        [stack.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor constant:-40]
+        [stack.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor constant:12],
+        [stack.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor constant:-32],
+        [stack.centerXAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.centerXAnchor],
+        [scroll.contentLayoutGuide.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor],
+        [stack.widthAnchor constraintLessThanOrEqualToAnchor:scroll.frameLayoutGuide.widthAnchor constant:-40],
+        [stack.widthAnchor constraintLessThanOrEqualToConstant:640],
+        preferredWidth
     ]];
-    _sourceButton = [self button:@"选择源人脸照片" action:@selector(selectSource)];
-    _targetButton = [self button:@"选择目标照片" action:@selector(selectTarget)];
-    _modelButton = [self button:@"选择模型文件夹" action:@selector(selectModels)];
-    _processButton = [self button:@"开始融合" action:@selector(process)];
-    _shareButton = [self button:@"分享或保存结果" action:@selector(share)];
-    _sourceView = [self imageView];
-    _targetView = [self imageView];
-    _resultView = [self imageView];
-    _status = [UILabel new];
-    _status.numberOfLines = 0;
-    _status.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
-    _status.text = @"请选择源照片、目标照片和包含所需 ONNX 模型的文件夹。图片仅在本机处理。";
-    for (UIView *view in @[_sourceButton, _sourceView, _targetButton, _targetView,
-                           _modelButton, _processButton, _status, _resultView, _shareButton]) {
-        [stack addArrangedSubview:view];
-    }
+
+    UILabel *intro = [self label:@"选择两张照片，创建人脸融合效果。" style:UIFontTextStyleSubheadline color:UIColor.secondaryLabelColor];
+    [stack addArrangedSubview:intro];
+
+    _photoStack = [UIStackView new];
+    _photoStack.spacing = 12;
+    _photoStack.distribution = UIStackViewDistributionFillEqually;
+    _sourceCard = [[PhotoCard alloc] initWithTitle:@"源人脸" detail:@"选择提供人脸的照片" symbol:@"person.crop.square"];
+    _targetCard = [[PhotoCard alloc] initWithTitle:@"目标照片" detail:@"选择需要融合的照片" symbol:@"photo"];
+    [_sourceCard addTarget:self action:@selector(selectSource) forControlEvents:UIControlEventTouchUpInside];
+    [_targetCard addTarget:self action:@selector(selectTarget) forControlEvents:UIControlEventTouchUpInside];
+    [_photoStack addArrangedSubview:_sourceCard];
+    [_photoStack addArrangedSubview:_targetCard];
+    [stack addArrangedSubview:_photoStack];
+
+    UILabel *modelHeading = [self label:@"本地模型" style:UIFontTextStyleHeadline color:UIColor.labelColor];
+    [stack addArrangedSubview:modelHeading];
+    [stack setCustomSpacing:8 afterView:modelHeading];
+    _modelButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    UIButtonConfiguration *modelConfiguration = [UIButtonConfiguration grayButtonConfiguration];
+    modelConfiguration.title = @"选择模型文件夹";
+    modelConfiguration.subtitle = @"需要包含所需的 ONNX 模型";
+    modelConfiguration.image = [UIImage systemImageNamed:@"folder"];
+    modelConfiguration.imagePadding = 12;
+    modelConfiguration.contentInsets = NSDirectionalEdgeInsetsMake(14, 16, 14, 16);
+    modelConfiguration.cornerStyle = UIButtonConfigurationCornerStyleLarge;
+    _modelButton.configuration = modelConfiguration;
+    _modelButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
+    _modelButton.accessibilityHint = @"选择设备中存放模型的文件夹。";
+    [_modelButton addTarget:self action:@selector(selectModels) forControlEvents:UIControlEventTouchUpInside];
+    [stack addArrangedSubview:_modelButton];
+
+    _processButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    UIButtonConfiguration *processConfiguration = [UIButtonConfiguration filledButtonConfiguration];
+    processConfiguration.title = @"开始融合";
+    processConfiguration.image = [UIImage systemImageNamed:@"sparkles"];
+    processConfiguration.imagePadding = 8;
+    processConfiguration.cornerStyle = UIButtonConfigurationCornerStyleLarge;
+    processConfiguration.contentInsets = NSDirectionalEdgeInsetsMake(14, 16, 14, 16);
+    _processButton.configuration = processConfiguration;
+    [_processButton addTarget:self action:@selector(process) forControlEvents:UIControlEventTouchUpInside];
+    [stack addArrangedSubview:_processButton];
+
+    UIStackView *statusRow = [UIStackView new];
+    statusRow.axis = UILayoutConstraintAxisHorizontal;
+    statusRow.alignment = UIStackViewAlignmentCenter;
+    statusRow.spacing = 8;
+    _activity = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+    _activity.hidesWhenStopped = YES;
+    _status = [self label:@"选择照片和模型文件夹后即可开始，所有处理均在本机进行。" style:UIFontTextStyleFootnote color:UIColor.secondaryLabelColor];
+    [statusRow addArrangedSubview:_activity];
+    [statusRow addArrangedSubview:_status];
+    [stack addArrangedSubview:statusRow];
+    [stack setCustomSpacing:8 afterView:_processButton];
+
+    _resultSection = [UIStackView new];
+    _resultSection.axis = UILayoutConstraintAxisVertical;
+    _resultSection.spacing = 12;
+    [_resultSection addArrangedSubview:[self label:@"融合结果" style:UIFontTextStyleHeadline color:UIColor.labelColor]];
+    _resultView = [UIImageView new];
+    _resultView.contentMode = UIViewContentModeScaleAspectFit;
+    _resultView.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
+    _resultView.layer.cornerRadius = 16;
+    _resultView.clipsToBounds = YES;
+    _resultView.isAccessibilityElement = YES;
+    _resultView.accessibilityLabel = @"融合结果预览";
+    NSLayoutConstraint *resultHeight = [_resultView.heightAnchor constraintEqualToConstant:260];
+    resultHeight.priority = UILayoutPriorityDefaultHigh;
+    resultHeight.active = YES;
+    [_resultSection addArrangedSubview:_resultView];
+    _shareButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    UIButtonConfiguration *shareConfiguration = [UIButtonConfiguration tintedButtonConfiguration];
+    shareConfiguration.title = @"分享或保存结果";
+    shareConfiguration.image = [UIImage systemImageNamed:@"square.and.arrow.up"];
+    shareConfiguration.imagePadding = 8;
+    shareConfiguration.cornerStyle = UIButtonConfigurationCornerStyleLarge;
+    shareConfiguration.contentInsets = NSDirectionalEdgeInsetsMake(12, 16, 12, 16);
+    _shareButton.configuration = shareConfiguration;
+    [_shareButton addTarget:self action:@selector(share) forControlEvents:UIControlEventTouchUpInside];
+    [_resultSection addArrangedSubview:_shareButton];
+    [stack addArrangedSubview:_resultSection];
+
+    [self updatePhotoLayout];
     [self updateControls];
+}
+
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+    [super traitCollectionDidChange:previousTraitCollection];
+    [self updatePhotoLayout];
+}
+
+- (void)updatePhotoLayout {
+    _photoStack.axis = UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory)
+        ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
 }
 
 - (void)dealloc {
@@ -91,11 +274,21 @@
 }
 
 - (void)updateControls {
-    _sourceButton.enabled = !_busy;
-    _targetButton.enabled = !_busy;
+    _sourceCard.enabled = !_busy;
+    _targetCard.enabled = !_busy;
     _modelButton.enabled = !_busy;
     _processButton.enabled = !_busy && _source && _target && _modelURL;
     _shareButton.enabled = !_busy && _result;
+    _resultSection.hidden = _result == nil;
+    if (_busy) {
+        [_activity startAnimating];
+    } else {
+        [_activity stopAnimating];
+    }
+    UIButtonConfiguration *configuration = _modelButton.configuration;
+    configuration.title = _modelURL ? @"更换模型文件夹" : @"选择模型文件夹";
+    configuration.subtitle = _modelURL ? _modelURL.lastPathComponent : @"需要包含所需的 ONNX 模型";
+    _modelButton.configuration = configuration;
 }
 
 - (void)selectSource { [self selectPhoto:YES]; }
@@ -118,6 +311,7 @@
     BOOL source = _selectingSource;
     if (![selection.itemProvider canLoadObjectOfClass:UIImage.class]) {
         _status.text = @"无法读取所选图片。";
+        UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, _status.text);
         return;
     }
     _busy = YES;
@@ -128,17 +322,18 @@
             self->_busy = NO;
             if (error || ![object isKindOfClass:UIImage.class]) {
                 self->_status.text = error.localizedDescription ?: @"无法读取所选图片。";
+                UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, self->_status.text);
             } else {
                 if (source) {
                     self->_source = (UIImage *)object;
-                    self->_sourceView.image = self->_source;
+                    [self->_sourceCard setPhoto:self->_source];
                 } else {
                     self->_target = (UIImage *)object;
-                    self->_targetView.image = self->_target;
+                    [self->_targetCard setPhoto:self->_target];
                 }
                 self->_result = nil;
                 self->_resultView.image = nil;
-                self->_status.text = @"图片已选择。";
+                self->_status.text = @"照片和模型仅在此设备上处理。";
             }
             [self updateControls];
         });
@@ -161,7 +356,7 @@
     _modelAccess = access;
     _result = nil;
     _resultView.image = nil;
-    _status.text = [NSString stringWithFormat:@"模型文件夹：%@", url.lastPathComponent];
+    _status.text = @"照片和模型仅在此设备上处理。";
     [self updateControls];
 }
 
@@ -185,6 +380,12 @@
                 self->_resultView.image = result;
                 self->_status.text = result ? @"处理完成。" : (error.localizedDescription ?: @"处理失败。");
                 [self updateControls];
+                if (result) {
+                    [self.view layoutIfNeeded];
+                    CGRect resultRect = [self->_resultSection convertRect:self->_resultSection.bounds toView:self->_scroll];
+                    [self->_scroll scrollRectToVisible:resultRect animated:YES];
+                }
+                UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, self->_status.text);
             });
         }
     });
