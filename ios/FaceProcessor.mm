@@ -1,7 +1,7 @@
-#import "FaceProcessor.h"
-
 #include "qfacefusion_api.h"
 #include <opencv2/imgcodecs.hpp>
+
+#import "FaceProcessor.h"
 
 static NSError *ProcessingError(NSString *message) {
     return [NSError errorWithDomain:@"FaceMagic" code:1
