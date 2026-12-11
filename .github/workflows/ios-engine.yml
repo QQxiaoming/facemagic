@@ -1,0 +1,66 @@
+name: iOS engine
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-engine:
+    name: Build iOS device engine
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download iOS dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          deps="$RUNNER_TEMP/facemagic-deps"
+          mkdir -p "$deps/opencv" "$deps/onnx"
+
+          curl --fail --location --retry 3 --connect-timeout 30 \
+            -o "$deps/opencv.zip" \
+            https://github.com/opencv/opencv/releases/download/4.10.0/opencv-4.10.0-ios-framework.zip
+          echo "cbd21c62a4cfdd4cfe7e69c8601d23976e2d2bd05a912d0759debb3052c257db  $deps/opencv.zip" | shasum -a 256 -c -
+          unzip -q "$deps/opencv.zip" -d "$deps/opencv"
+          opencv_framework="$(find "$deps/opencv" -type d -name opencv2.framework -print -quit)"
+          if [[ -z "$opencv_framework" ]]; then
+            echo "OpenCV framework was not found in the archive" >&2
+            exit 1
+          fi
+          echo "OPENCV_FRAMEWORK=$opencv_framework" >> "$GITHUB_ENV"
+
+          curl --fail --location --retry 3 --connect-timeout 30 \
+            -o "$deps/onnx.nupkg" \
+            https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.19.2/microsoft.ml.onnxruntime.1.19.2.nupkg
+          echo "fa133c8fe6238445a0dd3e8447baa5c7d16f418caa8e576c7e253ba77b27b61b  $deps/onnx.nupkg" | shasum -a 256 -c -
+          unzip -p "$deps/onnx.nupkg" runtimes/ios/native/onnxruntime.xcframework.zip > "$deps/onnx-ios.zip"
+          unzip -q "$deps/onnx-ios.zip" -d "$deps/onnx"
+
+      - name: Configure and build
+        shell: bash
+        run: |
+          set -euo pipefail
+          onnx="$RUNNER_TEMP/facemagic-deps/onnx/onnxruntime.xcframework/ios-arm64/onnxruntime.framework"
+          cmake -S engine -B engine/build-ios -G Xcode \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_SYSROOT=iphoneos \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO \
+            -DBUILD_TESTING=OFF \
+            -DOPENCV_FRAMEWORK="$OPENCV_FRAMEWORK" \
+            -DONNXRUNTIME_INCLUDE_DIR="$onnx/Headers" \
+            -DONNXRUNTIME_LIBRARY="$onnx/onnxruntime"
+          cmake --build engine/build-ios --config Release
+
+      - name: Upload engine library
+        uses: actions/upload-artifact@v4
+        with:
+          name: facemagic-ios-engine
+          path: engine/build-ios/Release-iphoneos/libfacemagic_engine.a
+          if-no-files-found: error
