@@ -1,6 +1,8 @@
 #import <UIKit/UIKit.h>
 #import <PhotosUI/PhotosUI.h>
+#import <ImageIO/ImageIO.h>
 #import "FaceProcessor.h"
+#import "TemplateStore.h"
 
 @interface PhotoCard : UIControl
 - (instancetype)initWithTitle:(NSString *)title detail:(NSString *)detail symbol:(NSString *)symbol;
@@ -108,6 +110,141 @@
 }
 @end
 
+@interface TemplateViewController : UITableViewController
+- (instancetype)initWithDirectory:(NSURL *)directory onSelect:(void (^)(UIImage *))onSelect;
+@end
+
+@implementation TemplateViewController {
+    NSArray<NSURL *> *_urls;
+    NSURL *_directory;
+    NSString *_loadError;
+    void (^_onSelect)(UIImage *);
+    dispatch_queue_t _thumbnailQueue;
+}
+
+- (instancetype)initWithDirectory:(NSURL *)directory onSelect:(void (^)(UIImage *))onSelect {
+    self = [super initWithStyle:UITableViewStyleInsetGrouped];
+    if (self) {
+        _directory = directory;
+        _onSelect = [onSelect copy];
+        _thumbnailQueue = dispatch_queue_create("com.facemagic.template-thumbnails", DISPATCH_QUEUE_SERIAL);
+    }
+    return self;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"模板人脸";
+    self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
+    self.tableView.rowHeight = UITableViewAutomaticDimension;
+    self.tableView.estimatedRowHeight = 76;
+    self.tableView.tableFooterView = [UIView new];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(applicationDidBecomeActive:)
+                                                 name:UIApplicationDidBecomeActiveNotification object:nil];
+}
+
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self reloadTemplates];
+}
+
+- (void)applicationDidBecomeActive:(NSNotification *)notification {
+    if (self.isViewLoaded && self.view.window) [self reloadTemplates];
+}
+
+- (void)reloadTemplates {
+    NSError *error = nil;
+    NSArray<NSURL *> *urls = [TemplateStore imageURLsInDirectory:_directory error:&error];
+    _urls = urls;
+    _loadError = urls ? nil : (error.localizedDescription ?: @"未知错误");
+    [self.tableView reloadData];
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    return _urls.count;
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+    return _loadError ? @"无法读取模板" : (_urls.count ? @"选择一张模板照片" : @"暂无模板照片");
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
+    return _loadError ?: @"在“文件”App 的 FaceMagic › Templates 文件夹中添加照片后，返回此处查看。";
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    static NSString *identifier = @"Template";
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:identifier];
+    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:identifier];
+    NSURL *url = _urls[indexPath.row];
+    UIListContentConfiguration *content = [UIListContentConfiguration cellConfiguration];
+    content.text = url.lastPathComponent.stringByDeletingPathExtension;
+    content.secondaryText = url.lastPathComponent;
+    content.image = [UIImage systemImageNamed:@"person.crop.square"];
+    content.imageProperties.maximumSize = CGSizeMake(56, 56);
+    content.imageProperties.cornerRadius = 8;
+    cell.contentConfiguration = content;
+    cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    __weak UITableViewCell *weakCell = cell;
+    dispatch_async(_thumbnailQueue, ^{
+        @autoreleasepool {
+            CGImageSourceRef source = CGImageSourceCreateWithURL((__bridge CFURLRef)url, NULL);
+            NSDictionary *options = @{(id)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
+                                      (id)kCGImageSourceCreateThumbnailWithTransform: @YES,
+                                      (id)kCGImageSourceThumbnailMaxPixelSize: @168};
+            CGImageRef thumbnail = source ? CGImageSourceCreateThumbnailAtIndex(source, 0, (__bridge CFDictionaryRef)options) : NULL;
+            if (source) CFRelease(source);
+            UIImage *image = thumbnail ? [UIImage imageWithCGImage:thumbnail] : nil;
+            if (thumbnail) CGImageRelease(thumbnail);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                UITableViewCell *visibleCell = weakCell;
+                NSIndexPath *current = visibleCell ? [tableView indexPathForCell:visibleCell] : nil;
+                if (!current || current.row >= self->_urls.count || ![self->_urls[current.row] isEqual:url]) return;
+                UIListContentConfiguration *updated = (UIListContentConfiguration *)visibleCell.contentConfiguration;
+                if (image) {
+                    updated.image = image;
+                } else {
+                    updated.secondaryText = @"无法预览，请检查照片文件";
+                }
+                visibleCell.contentConfiguration = updated;
+            });
+        }
+    });
+    return cell;
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    NSURL *url = _urls[indexPath.row];
+    tableView.userInteractionEnabled = NO;
+    UIActivityIndicatorView *spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+    [spinner startAnimating];
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithCustomView:spinner];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        UIImage *image = [UIImage imageWithContentsOfFile:url.path];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (self.navigationController.topViewController != self) return;
+            tableView.userInteractionEnabled = YES;
+            self.navigationItem.rightBarButtonItem = nil;
+            if (!image) {
+                UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"无法读取模板"
+                    message:[NSString stringWithFormat:@"无法读取“%@”，请检查文件是否为有效照片。", url.lastPathComponent]
+                    preferredStyle:UIAlertControllerStyleAlert];
+                [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+                [self presentViewController:alert animated:YES completion:nil];
+                return;
+            }
+            self->_onSelect(image);
+            [self.navigationController popViewControllerAnimated:YES];
+        });
+    });
+}
+@end
+
 @interface MainViewController : UIViewController <PHPickerViewControllerDelegate>
 @end
 
@@ -127,6 +264,7 @@
     UIImageView *_resultView;
     UILabel *_status;
     UILabel *_modelStatus;
+    UILabel *_templateStatus;
     UIActivityIndicatorView *_activity;
     UIButton *_modelButton;
     UIButton *_processButton;
@@ -180,13 +318,16 @@
     _photoStack = [UIStackView new];
     _photoStack.spacing = 12;
     _photoStack.distribution = UIStackViewDistributionFillEqually;
-    _sourceCard = [[PhotoCard alloc] initWithTitle:@"源人脸" detail:@"选择提供人脸的照片" symbol:@"person.crop.square"];
+    _sourceCard = [[PhotoCard alloc] initWithTitle:@"源人脸" detail:@"选择模板或自定义照片" symbol:@"person.crop.square"];
     _targetCard = [[PhotoCard alloc] initWithTitle:@"目标照片" detail:@"选择需要融合的照片" symbol:@"photo"];
     [_sourceCard addTarget:self action:@selector(selectSource) forControlEvents:UIControlEventTouchUpInside];
     [_targetCard addTarget:self action:@selector(selectTarget) forControlEvents:UIControlEventTouchUpInside];
     [_photoStack addArrangedSubview:_sourceCard];
     [_photoStack addArrangedSubview:_targetCard];
     [stack addArrangedSubview:_photoStack];
+    _templateStatus = [self label:@"" style:UIFontTextStyleFootnote color:UIColor.secondaryLabelColor];
+    _templateStatus.hidden = YES;
+    [stack addArrangedSubview:_templateStatus];
 
     UILabel *modelHeading = [self label:@"本地模型" style:UIFontTextStyleHeadline color:UIColor.labelColor];
     [stack addArrangedSubview:modelHeading];
@@ -295,7 +436,53 @@
     }
 }
 
-- (void)selectSource { [self selectPhoto:YES]; }
+- (void)selectSource {
+    UIAlertController *menu = [UIAlertController alertControllerWithTitle:@"选择源人脸"
+        message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+    [menu addAction:[UIAlertAction actionWithTitle:@"从模板选择" style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction *action) { [self selectTemplate]; }]];
+    [menu addAction:[UIAlertAction actionWithTitle:@"从照片图库选择" style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction *action) { [self selectPhoto:YES]; }]];
+    [menu addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    menu.popoverPresentationController.sourceView = _sourceCard;
+    menu.popoverPresentationController.sourceRect = _sourceCard.bounds;
+    [self presentViewController:menu animated:YES completion:nil];
+}
+
+- (void)selectTemplate {
+    NSError *error = nil;
+    NSURL *documents = [[NSFileManager defaultManager] URLForDirectory:NSDocumentDirectory
+        inDomain:NSUserDomainMask appropriateForURL:nil create:YES error:&error];
+    NSURL *directory = documents ? [TemplateStore directoryInDocumentsURL:documents error:&error] : nil;
+    if (!directory) {
+        _templateStatus.text = [NSString stringWithFormat:@"无法读取模板：%@", error.localizedDescription ?: @"未知错误"];
+        _templateStatus.hidden = NO;
+        UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, _templateStatus.text);
+        return;
+    }
+    _templateStatus.hidden = YES;
+    __weak MainViewController *weakSelf = self;
+    TemplateViewController *controller = [[TemplateViewController alloc] initWithDirectory:directory onSelect:^(UIImage *image) {
+        MainViewController *strongSelf = weakSelf;
+        if (!strongSelf) return;
+        [strongSelf setSelectedPhoto:image source:YES];
+        [strongSelf updateControls];
+    }];
+    [self.navigationController pushViewController:controller animated:YES];
+}
+
+- (void)setSelectedPhoto:(UIImage *)image source:(BOOL)source {
+    if (source) {
+        _source = image;
+        [_sourceCard setPhoto:image];
+    } else {
+        _target = image;
+        [_targetCard setPhoto:image];
+    }
+    _result = nil;
+    _resultView.image = nil;
+    _status.text = @"照片和模型仅在此设备上处理。";
+}
 - (void)selectTarget { [self selectPhoto:NO]; }
 
 - (void)selectPhoto:(BOOL)source {
@@ -328,16 +515,7 @@
                 self->_status.text = error.localizedDescription ?: @"无法读取所选图片。";
                 UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, self->_status.text);
             } else {
-                if (source) {
-                    self->_source = (UIImage *)object;
-                    [self->_sourceCard setPhoto:self->_source];
-                } else {
-                    self->_target = (UIImage *)object;
-                    [self->_targetCard setPhoto:self->_target];
-                }
-                self->_result = nil;
-                self->_resultView.image = nil;
-                self->_status.text = @"照片和模型仅在此设备上处理。";
+                [self setSelectedPhoto:(UIImage *)object source:source];
             }
             [self refreshModels];
         });
@@ -357,6 +535,12 @@
     _modelsReady = _modelURL && [FaceProcessor validateModelDirectory:_modelURL error:&error];
     _modelStatus.text = _modelsReady ? @"模型文件已就绪。" :
         [NSString stringWithFormat:@"模型未就绪：%@", error.localizedDescription ?: @"无法检查模型文件夹。"];
+    error = nil;
+    NSURL *templates = documents ? [TemplateStore directoryInDocumentsURL:documents error:&error] : nil;
+    _templateStatus.hidden = templates != nil;
+    if (!templates) {
+        _templateStatus.text = [NSString stringWithFormat:@"无法创建模板文件夹：%@", error.localizedDescription ?: @"无法访问应用文稿目录。"];
+    }
     [self updateControls];
 }
 

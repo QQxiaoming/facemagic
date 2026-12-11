@@ -1,6 +1,7 @@
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 #import "FaceProcessor.h"
+#import "TemplateStore.h"
 
 int main(void) {
     @autoreleasepool {
@@ -19,6 +20,39 @@ int main(void) {
             NSLog(@"Cannot create test directory: %@", error);
             return 1;
         }
+        NSURL *templates = [TemplateStore directoryInDocumentsURL:directory error:&error];
+        NSArray<NSURL *> *templateURLs = templates ? [TemplateStore imageURLsInDirectory:templates error:&error] : nil;
+        if (!templates || ![templates.lastPathComponent isEqualToString:@"Templates"] ||
+            !templateURLs || templateURLs.count != 0) {
+            NSLog(@"Empty template directory was not created: %@", error);
+            return 1;
+        }
+        for (NSString *name in @[@"face2.jpg", @"face10.PNG", @"notes.txt", @"no-extension", @".hidden.jpg"]) {
+            if (![[NSData data] writeToURL:[templates URLByAppendingPathComponent:name]
+                                   options:NSDataWritingAtomic error:&error]) {
+                NSLog(@"Cannot create template fixture: %@", error);
+                return 1;
+            }
+        }
+        if (![files createDirectoryAtURL:[templates URLByAppendingPathComponent:@"folder.jpg" isDirectory:YES]
+             withIntermediateDirectories:NO attributes:nil error:&error]) {
+            NSLog(@"Cannot create template subdirectory: %@", error);
+            return 1;
+        }
+        NSURL *reopenedTemplates = [TemplateStore directoryInDocumentsURL:directory error:&error];
+        templateURLs = reopenedTemplates ? [TemplateStore imageURLsInDirectory:reopenedTemplates error:&error] : nil;
+        if (![reopenedTemplates isEqual:templates] || templateURLs.count != 2 ||
+            ![templateURLs[0].lastPathComponent isEqualToString:@"face2.jpg"] ||
+            ![templateURLs[1].lastPathComponent isEqualToString:@"face10.PNG"]) {
+            NSLog(@"Template listing is incorrect: %@, %@", templateURLs, error);
+            return 1;
+        }
+        error = nil;
+        if ([TemplateStore imageURLsInDirectory:[directory URLByAppendingPathComponent:@"missing"] error:&error] || !error) {
+            NSLog(@"Missing template directory was not reported: %@", error);
+            return 1;
+        }
+        error = nil;
         NSURL *modelDirectory = [FaceProcessor modelDirectoryInDocumentsURL:directory error:&error];
         BOOL isDirectory = NO;
         if (!modelDirectory || ![modelDirectory.lastPathComponent isEqualToString:@"Models"] ||
@@ -107,6 +141,17 @@ int main(void) {
         error = nil;
         if ([FaceProcessor modelDirectoryInDocumentsURL:blocked error:&error] || !error) {
             NSLog(@"Blocked model directory was not reported: %@", error);
+            return 1;
+        }
+        error = nil;
+        if (![[NSData data] writeToURL:[blocked URLByAppendingPathComponent:@"Templates"]
+                               options:NSDataWritingAtomic error:&error]) {
+            NSLog(@"Cannot create blocked template fixture: %@", error);
+            return 1;
+        }
+        error = nil;
+        if ([TemplateStore directoryInDocumentsURL:blocked error:&error] || !error) {
+            NSLog(@"Blocked template directory was not reported: %@", error);
             return 1;
         }
         if (![files removeItemAtURL:directory error:&error]) {
