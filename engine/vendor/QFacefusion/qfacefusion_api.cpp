@@ -400,7 +400,6 @@ int FaceFusion::runSwap(const cv::Mat &target_img, cv::Mat &output_img,
 		DO_PROGRESS(80,100);
 		output_img = m_enhance_face_net->process(swapimg, target_landmark_5);
 		DO_PROGRESS(100,100);
-        cv::rectangle(output_img, cv::Point(boxes[position].xmin, boxes[position].ymin), cv::Point(boxes[position].xmax, boxes[position].ymax), cv::Scalar(0, 255, 0), 2);
 	}
 
     m_progress_start = 0;
