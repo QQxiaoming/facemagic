@@ -1,7 +1,10 @@
 #include "qfacefusion_api.h"
 #include <opencv2/imgcodecs.hpp>
+#include <opencv2/imgproc.hpp>
 #include <algorithm>
+#include <cmath>
 
+#import <AVFoundation/AVFoundation.h>
 #import "FaceProcessor.h"
 
 static NSError *ProcessingError(NSString *message) {
@@ -25,6 +28,24 @@ static cv::Mat DecodeImage(UIImage *image) {
         return cv::imdecode(std::vector<unsigned char>(bytes, bytes + data.length), cv::IMREAD_COLOR);
     }
 }
+
+static cv::Mat AffineMatrix(CGAffineTransform transform, double offsetX, double offsetY) {
+    return (cv::Mat_<double>(2, 3) << transform.a, transform.c, transform.tx - offsetX,
+            transform.b, transform.d, transform.ty - offsetY);
+}
+
+class ScopedFileRemoval {
+public:
+    explicit ScopedFileRemoval(NSURL *url) : url_(url) {}
+    ~ScopedFileRemoval() {
+        if (!keep_) [[NSFileManager defaultManager] removeItemAtURL:url_ error:nil];
+    }
+    void keep() { keep_ = true; }
+
+private:
+    __strong NSURL *url_;
+    bool keep_ = false;
+};
 
 @implementation FaceProcessor
 
@@ -109,5 +130,341 @@ static cv::Mat DecodeImage(UIImage *image) {
         if (error) *error = ProcessingError([NSString stringWithFormat:@"处理失败：%@", detail ?: @"未知错误"]);
         return nil;
     }
+}
+
++ (NSURL *)swapSource:(UIImage *)source videoURL:(NSURL *)videoURL modelURL:(NSURL *)modelURL
+             progress:(void (^)(double))progress error:(NSError **)error {
+    if (!source || !videoURL) {
+        if (error) *error = ProcessingError(@"请选择源人脸照片和目标视频。");
+        return nil;
+    }
+    if (![self validateModelDirectory:modelURL error:error]) return nil;
+
+    NSURL *outputURL = [[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES]
+        URLByAppendingPathComponent:[NSString stringWithFormat:@"FaceMagic-%@.mp4", NSUUID.UUID.UUIDString]];
+    ScopedFileRemoval outputCleanup(outputURL);
+    NSError *failure = nil;
+    AVAssetReader *reader = nil;
+    AVAssetWriter *writer = nil;
+
+    try {
+        cv::Mat sourceImage = DecodeImage(source);
+        if (sourceImage.empty()) {
+            if (error) *error = ProcessingError(@"无法解码源人脸照片。");
+            return nil;
+        }
+
+        AVURLAsset *asset = [AVURLAsset URLAssetWithURL:videoURL options:nil];
+        NSArray<AVAssetTrack *> *videoTracks = [asset tracksWithMediaType:AVMediaTypeVideo];
+        AVAssetTrack *videoTrack = videoTracks.firstObject;
+        if (!videoTrack) {
+            if (error) *error = ProcessingError(@"所选文件中没有可处理的视频。");
+            return nil;
+        }
+        CMTime duration = asset.duration;
+        double durationSeconds = CMTimeGetSeconds(duration);
+        if (!CMTIME_IS_NUMERIC(duration) || !std::isfinite(durationSeconds) || durationSeconds <= 0) {
+            if (error) *error = ProcessingError(@"无法读取视频时长。");
+            return nil;
+        }
+
+        CGRect transformedBounds = CGRectApplyAffineTransform(
+            CGRectMake(0, 0, videoTrack.naturalSize.width, videoTrack.naturalSize.height),
+            videoTrack.preferredTransform);
+        int outputWidth = (int)llround(fabs(transformedBounds.size.width));
+        int outputHeight = (int)llround(fabs(transformedBounds.size.height));
+        int frameWidth = (int)llround(videoTrack.naturalSize.width);
+        int frameHeight = (int)llround(videoTrack.naturalSize.height);
+        if (outputWidth < 1 || outputHeight < 1) {
+            if (error) *error = ProcessingError(@"无法读取视频画面尺寸。");
+            return nil;
+        }
+
+        reader = [[AVAssetReader alloc] initWithAsset:asset error:&failure];
+        if (!reader) {
+            if (error) *error = ProcessingError(failure.localizedDescription ?: @"无法打开视频。");
+            return nil;
+        }
+        NSDictionary *pixelSettings = @{
+            (id)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA)
+        };
+        AVAssetReaderTrackOutput *videoOutput =
+            [[AVAssetReaderTrackOutput alloc] initWithTrack:videoTrack outputSettings:pixelSettings];
+        videoOutput.alwaysCopiesSampleData = NO;
+        if (![reader canAddOutput:videoOutput]) {
+            if (error) *error = ProcessingError(@"无法读取视频画面。");
+            return nil;
+        }
+        [reader addOutput:videoOutput];
+
+        AVAssetTrack *audioTrack = [[asset tracksWithMediaType:AVMediaTypeAudio] firstObject];
+        AVAssetReaderTrackOutput *audioOutput = nil;
+        AVAssetWriterInput *audioInput = nil;
+        if (audioTrack) {
+            NSDictionary *pcmSettings = @{
+                AVFormatIDKey: @(kAudioFormatLinearPCM),
+                AVSampleRateKey: @44100,
+                AVNumberOfChannelsKey: @2,
+                AVLinearPCMBitDepthKey: @16,
+                AVLinearPCMIsFloatKey: @NO,
+                AVLinearPCMIsBigEndianKey: @NO,
+                AVLinearPCMIsNonInterleaved: @NO
+            };
+            audioOutput = [[AVAssetReaderTrackOutput alloc] initWithTrack:audioTrack outputSettings:pcmSettings];
+            audioOutput.alwaysCopiesSampleData = NO;
+            if (![reader canAddOutput:audioOutput]) {
+                if (error) *error = ProcessingError(@"无法读取视频音轨。");
+                return nil;
+            }
+            [reader addOutput:audioOutput];
+        }
+
+        writer = [[AVAssetWriter alloc] initWithURL:outputURL fileType:AVFileTypeMPEG4 error:&failure];
+        if (!writer) {
+            if (error) *error = ProcessingError(failure.localizedDescription ?: @"无法创建视频文件。");
+            return nil;
+        }
+        int64_t bitRate = std::min<int64_t>(30'000'000,
+            std::max<int64_t>(2'000'000, (int64_t)outputWidth * outputHeight * 4));
+        NSDictionary *videoSettings = @{
+            AVVideoCodecKey: AVVideoCodecTypeH264,
+            AVVideoWidthKey: @(frameWidth),
+            AVVideoHeightKey: @(frameHeight),
+            AVVideoCompressionPropertiesKey: @{
+                AVVideoAverageBitRateKey: @(bitRate),
+                AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel
+            }
+        };
+        AVAssetWriterInput *videoInput =
+            [[AVAssetWriterInput alloc] initWithMediaType:AVMediaTypeVideo outputSettings:videoSettings];
+        videoInput.transform = videoTrack.preferredTransform;
+        videoInput.expectsMediaDataInRealTime = NO;
+        AVAssetWriterInputPixelBufferAdaptor *adaptor =
+            [[AVAssetWriterInputPixelBufferAdaptor alloc] initWithAssetWriterInput:videoInput
+                sourcePixelBufferAttributes:@{
+                    (id)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA),
+                    (id)kCVPixelBufferWidthKey: @(frameWidth),
+                    (id)kCVPixelBufferHeightKey: @(frameHeight),
+                    (id)kCVPixelBufferIOSurfacePropertiesKey: @{}
+                }];
+        if (![writer canAddInput:videoInput]) {
+            if (error) *error = ProcessingError(@"无法创建视频画面编码器。");
+            return nil;
+        }
+        [writer addInput:videoInput];
+
+        if (audioTrack) {
+            NSDictionary *audioSettings = @{
+                AVFormatIDKey: @(kAudioFormatMPEG4AAC),
+                AVSampleRateKey: @44100,
+                AVNumberOfChannelsKey: @2,
+                AVEncoderBitRateKey: @128000
+            };
+            audioInput = [[AVAssetWriterInput alloc] initWithMediaType:AVMediaTypeAudio
+                outputSettings:audioSettings];
+            audioInput.expectsMediaDataInRealTime = NO;
+            if (![writer canAddInput:audioInput]) {
+                if (error) *error = ProcessingError(@"无法创建视频音轨编码器。");
+                return nil;
+            }
+            [writer addInput:audioInput];
+        }
+
+        FaceFusion engine(modelURL.fileSystemRepresentation);
+        engine.setReleaseModelsAfterSwap(false);
+        if (engine.setSource(sourceImage) != 0) {
+            if (error) *error = ProcessingError(@"源人脸照片中未检测到人脸。");
+            return nil;
+        }
+        if (![reader startReading]) {
+            if (error) *error = ProcessingError(reader.error.localizedDescription ?: @"无法开始读取视频。");
+            return nil;
+        }
+        if (![writer startWriting]) {
+            [reader cancelReading];
+            if (error) *error = ProcessingError(writer.error.localizedDescription ?: @"无法开始写入结果视频。");
+            return nil;
+        }
+        [writer startSessionAtSourceTime:kCMTimeZero];
+
+        CVPixelBufferPoolRef pool = adaptor.pixelBufferPool;
+        if (!pool) {
+            [reader cancelReading];
+            [writer cancelWriting];
+            if (error) *error = ProcessingError(@"无法创建视频帧缓冲区。");
+            return nil;
+        }
+        CGRect bounds = CGRectApplyAffineTransform(
+            CGRectMake(0, 0, videoTrack.naturalSize.width, videoTrack.naturalSize.height),
+            videoTrack.preferredTransform);
+        cv::Mat transform = AffineMatrix(videoTrack.preferredTransform,
+                                         CGRectGetMinX(bounds), CGRectGetMinY(bounds));
+        cv::Mat inverseTransform;
+        cv::invertAffineTransform(transform, inverseTransform);
+
+        CMSampleBufferRef audioSample = audioOutput ? [audioOutput copyNextSampleBuffer] : nullptr;
+        CMSampleBufferRef videoSample = [videoOutput copyNextSampleBuffer];
+        NSUInteger frameCount = 0;
+        NSUInteger swappedFrameCount = 0;
+        while (videoSample) {
+            @autoreleasepool {
+                CVPixelBufferRef inputBuffer = CMSampleBufferGetImageBuffer(videoSample);
+                if (!inputBuffer ||
+                    CVPixelBufferLockBaseAddress(inputBuffer, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess) {
+                    failure = ProcessingError(@"无法读取视频帧缓冲区。");
+                    CFRelease(videoSample);
+                    videoSample = nullptr;
+                    break;
+                }
+                int frameWidth = (int)CVPixelBufferGetWidth(inputBuffer);
+                int frameHeight = (int)CVPixelBufferGetHeight(inputBuffer);
+                cv::Mat bgra(frameHeight, frameWidth, CV_8UC4,
+                    CVPixelBufferGetBaseAddress(inputBuffer), CVPixelBufferGetBytesPerRow(inputBuffer));
+                cv::Mat frame;
+                cv::cvtColor(bgra, frame, cv::COLOR_BGRA2BGR);
+                CVPixelBufferUnlockBaseAddress(inputBuffer, kCVPixelBufferLock_ReadOnly);
+
+                if (frameWidth != (int)llround(videoTrack.naturalSize.width) ||
+                    frameHeight != (int)llround(videoTrack.naturalSize.height)) {
+                    failure = ProcessingError(@"视频帧尺寸与视频轨道信息不一致。");
+                    CFRelease(videoSample);
+                    videoSample = nullptr;
+                    break;
+                }
+
+                cv::Mat oriented;
+                cv::warpAffine(frame, oriented, transform, cv::Size(outputWidth, outputHeight),
+                               cv::INTER_LINEAR, cv::BORDER_REPLICATE);
+                cv::Mat swapped;
+                bool didSwap = engine.runSwap(oriented, swapped) == 0 && !swapped.empty();
+                if (!didSwap) {
+                    swapped = oriented;
+                } else {
+                    ++swappedFrameCount;
+                }
+                cv::Mat outputFrame;
+                cv::warpAffine(swapped, outputFrame, inverseTransform,
+                    cv::Size(frameWidth, frameHeight), cv::INTER_LINEAR, cv::BORDER_REPLICATE);
+
+                CVPixelBufferRef outputBuffer = nullptr;
+                CVReturn allocation = CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &outputBuffer);
+                if (allocation != kCVReturnSuccess || !outputBuffer) {
+                    failure = ProcessingError(@"无法分配输出视频帧。");
+                    CFRelease(videoSample);
+                    videoSample = nullptr;
+                    break;
+                }
+                if (CVPixelBufferLockBaseAddress(outputBuffer, 0) != kCVReturnSuccess) {
+                    CVPixelBufferRelease(outputBuffer);
+                    failure = ProcessingError(@"无法锁定输出视频帧缓冲区。");
+                    CFRelease(videoSample);
+                    videoSample = nullptr;
+                    break;
+                }
+                cv::Mat outputBGRA(frameHeight, frameWidth, CV_8UC4,
+                    CVPixelBufferGetBaseAddress(outputBuffer), CVPixelBufferGetBytesPerRow(outputBuffer));
+                cv::cvtColor(outputFrame, outputBGRA, cv::COLOR_BGR2BGRA);
+                CVPixelBufferUnlockBaseAddress(outputBuffer, 0);
+
+                while (!videoInput.readyForMoreMediaData && writer.status == AVAssetWriterStatusWriting) {
+                    [NSThread sleepForTimeInterval:0.005];
+                }
+                CMTime presentationTime = CMSampleBufferGetPresentationTimeStamp(videoSample);
+                BOOL appended = writer.status == AVAssetWriterStatusWriting &&
+                    [adaptor appendPixelBuffer:outputBuffer withPresentationTime:presentationTime];
+                CVPixelBufferRelease(outputBuffer);
+                if (!appended) {
+                    failure = writer.error ?: ProcessingError(@"无法写入处理后的视频帧。");
+                    CFRelease(videoSample);
+                    videoSample = nullptr;
+                    break;
+                }
+
+                while (audioSample &&
+                       CMTimeCompare(CMSampleBufferGetPresentationTimeStamp(audioSample), presentationTime) <= 0) {
+                    while (!audioInput.readyForMoreMediaData && writer.status == AVAssetWriterStatusWriting) {
+                        [NSThread sleepForTimeInterval:0.005];
+                    }
+                    BOOL audioAppended = writer.status == AVAssetWriterStatusWriting &&
+                        [audioInput appendSampleBuffer:audioSample];
+                    CFRelease(audioSample);
+                    audioSample = audioAppended ? [audioOutput copyNextSampleBuffer] : nullptr;
+                    if (!audioAppended) {
+                        failure = writer.error ?: ProcessingError(@"无法写入视频音轨。");
+                        break;
+                    }
+                }
+                if (failure) {
+                    CFRelease(videoSample);
+                    videoSample = nullptr;
+                    break;
+                }
+
+                ++frameCount;
+                if (progress) {
+                    double fraction = CMTimeGetSeconds(presentationTime) / durationSeconds;
+                    progress(0.05 + 0.9 * std::clamp(fraction, 0.0, 1.0));
+                }
+                CFRelease(videoSample);
+                videoSample = [videoOutput copyNextSampleBuffer];
+            }
+        }
+        if (videoSample) CFRelease(videoSample);
+        if (!failure && reader.status == AVAssetReaderStatusFailed) failure = reader.error;
+        if (!failure && frameCount == 0) failure = ProcessingError(@"视频中没有可处理的画面。");
+        if (!failure && swappedFrameCount == 0) failure = ProcessingError(@"视频中未检测到可融合的人脸。");
+        if (failure) {
+            if (audioSample) CFRelease(audioSample);
+            [reader cancelReading];
+            [writer cancelWriting];
+            if (error) *error = ProcessingError(failure.localizedDescription ?: @"视频处理失败。");
+            return nil;
+        }
+
+        if (audioInput) {
+            while (audioSample) {
+                while (!audioInput.readyForMoreMediaData && writer.status == AVAssetWriterStatusWriting) {
+                    [NSThread sleepForTimeInterval:0.005];
+                }
+                BOOL appended = writer.status == AVAssetWriterStatusWriting &&
+                    [audioInput appendSampleBuffer:audioSample];
+                CFRelease(audioSample);
+                audioSample = appended ? [audioOutput copyNextSampleBuffer] : nullptr;
+                if (!appended) {
+                    failure = writer.error ?: ProcessingError(@"无法写入视频音轨。");
+                    break;
+                }
+            }
+            [audioInput markAsFinished];
+        }
+        if (!failure && reader.status == AVAssetReaderStatusFailed) {
+            failure = reader.error ?: ProcessingError(@"读取视频音轨失败。");
+        }
+        [videoInput markAsFinished];
+        if (failure) {
+            [writer cancelWriting];
+            if (error) *error = ProcessingError(failure.localizedDescription ?: @"视频处理失败。");
+            return nil;
+        }
+
+        dispatch_semaphore_t finished = dispatch_semaphore_create(0);
+        [writer finishWritingWithCompletionHandler:^{
+            dispatch_semaphore_signal(finished);
+        }];
+        dispatch_semaphore_wait(finished, DISPATCH_TIME_FOREVER);
+        if (writer.status != AVAssetWriterStatusCompleted) {
+            if (error) *error = ProcessingError(writer.error.localizedDescription ?: @"无法完成结果视频。");
+            return nil;
+        }
+        outputCleanup.keep();
+        if (progress) progress(1.0);
+        return outputURL;
+    } catch (const std::exception &exception) {
+        if (reader.status == AVAssetReaderStatusReading) [reader cancelReading];
+        if (writer.status == AVAssetWriterStatusWriting) [writer cancelWriting];
+        NSString *detail = [NSString stringWithUTF8String:exception.what()];
+        if (error) *error = ProcessingError([NSString stringWithFormat:@"处理失败：%@", detail ?: @"未知错误"]);
+    }
+    return nil;
 }
 @end

@@ -19,6 +19,13 @@ int main(void) {
             NSLog(@"Invalid input unexpectedly reported progress: %@", error);
             return 1;
         }
+        error = nil;
+        NSURL *nullVideoResult = [FaceProcessor swapSource:nil videoURL:nil modelURL:nil
+            progress:nil error:&error];
+        if (nullVideoResult || ![error.localizedDescription containsString:@"源人脸照片"]) {
+            NSLog(@"Null video input was not reported: %@", error);
+            return 1;
+        }
 
         NSFileManager *files = NSFileManager.defaultManager;
         NSURL *directory = [NSURL fileURLWithPath:
@@ -102,6 +109,24 @@ int main(void) {
         }
         if (![FaceProcessor validateModelDirectory:modelDirectory error:&error]) {
             NSLog(@"Complete model directory was rejected: %@", error);
+            return 1;
+        }
+        NSURL *invalidVideoURL = [directory URLByAppendingPathComponent:@"invalid.mov"];
+        if (![[NSData data] writeToURL:invalidVideoURL options:NSDataWritingAtomic error:&error]) {
+            NSLog(@"Cannot create invalid video fixture: %@", error);
+            return 1;
+        }
+        UIGraphicsImageRenderer *sourceRenderer =
+            [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(8, 8)];
+        UIImage *sourceImage = [sourceRenderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+            [UIColor.redColor setFill];
+            [context fillRect:CGRectMake(0, 0, 8, 8)];
+        }];
+        error = nil;
+        NSURL *videoResult = [FaceProcessor swapSource:sourceImage videoURL:invalidVideoURL
+            modelURL:modelDirectory progress:nil error:&error];
+        if (videoResult || !error) {
+            NSLog(@"Invalid video was not reported: %@", error);
             return 1;
         }
         NSURL *modelFile = [modelDirectory URLByAppendingPathComponent:names.lastObject];

@@ -14,6 +14,11 @@ NS_ASSUME_NONNULL_BEGIN
                         modelURL:(NSURL *)modelURL
                         progress:(nullable void (^)(double progress))progress
                            error:(NSError **)error;
++ (nullable NSURL *)swapSource:(UIImage *)source
+                     videoURL:(NSURL *)videoURL
+                     modelURL:(NSURL *)modelURL
+                     progress:(nullable void (^)(double progress))progress
+                        error:(NSError **)error;
 @end
 
 NS_ASSUME_NONNULL_END
