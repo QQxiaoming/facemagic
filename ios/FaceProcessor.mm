@@ -9,18 +9,20 @@ static NSError *ProcessingError(NSString *message) {
 }
 
 static cv::Mat DecodeImage(UIImage *image) {
-    CGSize size = CGSizeMake(image.size.width * image.scale, image.size.height * image.scale);
-    if (size.width < 1 || size.height < 1) return {};
-    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
-    format.scale = 1;
-    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size format:format];
-    UIImage *normalized = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
-        [image drawInRect:CGRectMake(0, 0, size.width, size.height)];
-    }];
-    NSData *data = UIImagePNGRepresentation(normalized);
-    if (!data) return {};
-    const auto *bytes = static_cast<const unsigned char *>(data.bytes);
-    return cv::imdecode(std::vector<unsigned char>(bytes, bytes + data.length), cv::IMREAD_COLOR);
+    @autoreleasepool {
+        CGSize size = CGSizeMake(image.size.width * image.scale, image.size.height * image.scale);
+        if (size.width < 1 || size.height < 1) return {};
+        UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+        format.scale = 1;
+        UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size format:format];
+        UIImage *normalized = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+            [image drawInRect:CGRectMake(0, 0, size.width, size.height)];
+        }];
+        NSData *data = UIImagePNGRepresentation(normalized);
+        if (!data) return {};
+        const auto *bytes = static_cast<const unsigned char *>(data.bytes);
+        return cv::imdecode(std::vector<unsigned char>(bytes, bytes + data.length), cv::IMREAD_COLOR);
+    }
 }
 
 @implementation FaceProcessor
