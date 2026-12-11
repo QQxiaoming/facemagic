@@ -1,8 +1,36 @@
 #import <UIKit/UIKit.h>
 #import <PhotosUI/PhotosUI.h>
 #import <ImageIO/ImageIO.h>
+#import <QuartzCore/QuartzCore.h>
 #import "FaceProcessor.h"
 #import "TemplateStore.h"
+
+@interface GlassPanel : UIVisualEffectView
+@end
+
+@implementation GlassPanel
+- (instancetype)init {
+    self = [super initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial]];
+    if (self) {
+        self.layer.cornerRadius = 20;
+        self.layer.cornerCurve = kCACornerCurveContinuous;
+        self.layer.borderWidth = 0.5;
+        self.clipsToBounds = YES;
+        [self updateBorder];
+    }
+    return self;
+}
+
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+    [super traitCollectionDidChange:previousTraitCollection];
+    [self updateBorder];
+}
+
+- (void)updateBorder {
+    UIColor *color = [UIColor.separatorColor resolvedColorWithTraitCollection:self.traitCollection];
+    self.layer.borderColor = color.CGColor;
+}
+@end
 
 @interface PhotoCard : UIControl
 - (instancetype)initWithTitle:(NSString *)title detail:(NSString *)detail symbol:(NSString *)symbol;
@@ -13,6 +41,7 @@
     NSString *_photoTitle;
     UIImageView *_photoView;
     UIView *_placeholder;
+    GlassPanel *_panel;
 }
 
 - (instancetype)initWithTitle:(NSString *)title detail:(NSString *)detail symbol:(NSString *)symbol {
@@ -23,22 +52,33 @@
     self.accessibilityTraits = UIAccessibilityTraitButton;
     self.accessibilityHint = @"轻点选择或更换照片。";
 
+    _panel = [GlassPanel new];
+    _panel.userInteractionEnabled = NO;
+    _panel.translatesAutoresizingMaskIntoConstraints = NO;
+    [self addSubview:_panel];
+    [NSLayoutConstraint activateConstraints:@[
+        [_panel.topAnchor constraintEqualToAnchor:self.topAnchor],
+        [_panel.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
+        [_panel.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
+        [_panel.trailingAnchor constraintEqualToAnchor:self.trailingAnchor]
+    ]];
+
     UIStackView *stack = [UIStackView new];
     stack.axis = UILayoutConstraintAxisVertical;
     stack.spacing = 10;
-    stack.userInteractionEnabled = NO;
     stack.translatesAutoresizingMaskIntoConstraints = NO;
-    [self addSubview:stack];
+    [_panel.contentView addSubview:stack];
     [NSLayoutConstraint activateConstraints:@[
-        [stack.topAnchor constraintEqualToAnchor:self.topAnchor],
-        [stack.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
-        [stack.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
-        [stack.trailingAnchor constraintEqualToAnchor:self.trailingAnchor]
+        [stack.topAnchor constraintEqualToAnchor:_panel.contentView.topAnchor constant:10],
+        [stack.bottomAnchor constraintEqualToAnchor:_panel.contentView.bottomAnchor constant:-14],
+        [stack.leadingAnchor constraintEqualToAnchor:_panel.contentView.leadingAnchor constant:10],
+        [stack.trailingAnchor constraintEqualToAnchor:_panel.contentView.trailingAnchor constant:-10]
     ]];
 
     UIView *preview = [UIView new];
-    preview.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
-    preview.layer.cornerRadius = 16;
+    preview.backgroundColor = [UIColor.tertiarySystemFillColor colorWithAlphaComponent:0.65];
+    preview.layer.cornerRadius = 14;
+    preview.layer.cornerCurve = kCACornerCurveContinuous;
     preview.clipsToBounds = YES;
     [preview.heightAnchor constraintEqualToConstant:180].active = YES;
     [stack addArrangedSubview:preview];
@@ -60,7 +100,7 @@
     placeholder.spacing = 8;
     placeholder.translatesAutoresizingMaskIntoConstraints = NO;
     UIImageView *icon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:symbol]];
-    icon.tintColor = UIColor.secondaryLabelColor;
+    icon.tintColor = UIColor.systemIndigoColor;
     icon.contentMode = UIViewContentModeScaleAspectFit;
     icon.preferredSymbolConfiguration = [UIImageSymbolConfiguration configurationWithTextStyle:UIFontTextStyleTitle2];
     UILabel *prompt = [UILabel new];
@@ -106,7 +146,7 @@
 
 - (void)setHighlighted:(BOOL)highlighted {
     [super setHighlighted:highlighted];
-    self.alpha = highlighted ? 0.65 : 1;
+    _panel.contentView.backgroundColor = highlighted ? UIColor.tertiarySystemFillColor : UIColor.clearColor;
 }
 @end
 
@@ -256,6 +296,7 @@
     BOOL _modelsReady;
     BOOL _selectingSource;
     BOOL _busy;
+    CAGradientLayer *_backgroundGradient;
     UIScrollView *_scroll;
     PhotoCard *_sourceCard;
     PhotoCard *_targetCard;
@@ -286,6 +327,12 @@
     self.title = @"FaceMagic";
     self.navigationController.navigationBar.prefersLargeTitles = YES;
     self.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
+    self.view.tintColor = UIColor.systemIndigoColor;
+    _backgroundGradient = [CAGradientLayer layer];
+    _backgroundGradient.startPoint = CGPointMake(0, 0);
+    _backgroundGradient.endPoint = CGPointMake(1, 1);
+    [self.view.layer insertSublayer:_backgroundGradient atIndex:0];
+    [self updateBackground];
 
     UIScrollView *scroll = [UIScrollView new];
     _scroll = scroll;
@@ -329,16 +376,26 @@
     _templateStatus.hidden = YES;
     [stack addArrangedSubview:_templateStatus];
 
+    GlassPanel *modelPanel = [GlassPanel new];
+    UIStackView *modelStack = [UIStackView new];
+    modelStack.axis = UILayoutConstraintAxisVertical;
+    modelStack.spacing = 8;
+    modelStack.translatesAutoresizingMaskIntoConstraints = NO;
+    [modelPanel.contentView addSubview:modelStack];
+    [NSLayoutConstraint activateConstraints:@[
+        [modelStack.topAnchor constraintEqualToAnchor:modelPanel.contentView.topAnchor constant:16],
+        [modelStack.bottomAnchor constraintEqualToAnchor:modelPanel.contentView.bottomAnchor constant:-16],
+        [modelStack.leadingAnchor constraintEqualToAnchor:modelPanel.contentView.leadingAnchor constant:16],
+        [modelStack.trailingAnchor constraintEqualToAnchor:modelPanel.contentView.trailingAnchor constant:-16]
+    ]];
+    [stack addArrangedSubview:modelPanel];
     UILabel *modelHeading = [self label:@"本地模型" style:UIFontTextStyleHeadline color:UIColor.labelColor];
-    [stack addArrangedSubview:modelHeading];
-    [stack setCustomSpacing:8 afterView:modelHeading];
+    [modelStack addArrangedSubview:modelHeading];
     NSString *deviceName = UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad ? @"iPad" : @"iPhone";
     NSString *modelPath = [NSString stringWithFormat:@"请将模型放入“文件”App：我的 %@ › FaceMagic › Models", deviceName];
-    [stack addArrangedSubview:[self label:modelPath style:UIFontTextStyleFootnote color:UIColor.secondaryLabelColor]];
-    [stack setCustomSpacing:8 afterView:stack.arrangedSubviews.lastObject];
+    [modelStack addArrangedSubview:[self label:modelPath style:UIFontTextStyleFootnote color:UIColor.secondaryLabelColor]];
     _modelStatus = [self label:@"" style:UIFontTextStyleFootnote color:UIColor.secondaryLabelColor];
-    [stack addArrangedSubview:_modelStatus];
-    [stack setCustomSpacing:8 afterView:_modelStatus];
+    [modelStack addArrangedSubview:_modelStatus];
     _modelButton = [UIButton buttonWithType:UIButtonTypeSystem];
     UIButtonConfiguration *modelConfiguration = [UIButtonConfiguration grayButtonConfiguration];
     modelConfiguration.title = @"重新检查模型";
@@ -350,7 +407,7 @@
     _modelButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
     _modelButton.accessibilityHint = @"检查本地模型文件夹中的模型是否齐全。";
     [_modelButton addTarget:self action:@selector(refreshModels) forControlEvents:UIControlEventTouchUpInside];
-    [stack addArrangedSubview:_modelButton];
+    [modelStack addArrangedSubview:_modelButton];
 
     _processButton = [UIButton buttonWithType:UIButtonTypeSystem];
     UIButtonConfiguration *processConfiguration = [UIButtonConfiguration filledButtonConfiguration];
@@ -379,17 +436,25 @@
     _resultSection.axis = UILayoutConstraintAxisVertical;
     _resultSection.spacing = 12;
     [_resultSection addArrangedSubview:[self label:@"融合结果" style:UIFontTextStyleHeadline color:UIColor.labelColor]];
+    GlassPanel *resultPanel = [GlassPanel new];
     _resultView = [UIImageView new];
     _resultView.contentMode = UIViewContentModeScaleAspectFit;
-    _resultView.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
-    _resultView.layer.cornerRadius = 16;
-    _resultView.clipsToBounds = YES;
+    _resultView.translatesAutoresizingMaskIntoConstraints = NO;
+    [_resultView setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisVertical];
+    [_resultView setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
     _resultView.isAccessibilityElement = YES;
     _resultView.accessibilityLabel = @"融合结果预览";
-    NSLayoutConstraint *resultHeight = [_resultView.heightAnchor constraintEqualToConstant:260];
+    [resultPanel.contentView addSubview:_resultView];
+    [NSLayoutConstraint activateConstraints:@[
+        [_resultView.topAnchor constraintEqualToAnchor:resultPanel.contentView.topAnchor constant:8],
+        [_resultView.bottomAnchor constraintEqualToAnchor:resultPanel.contentView.bottomAnchor constant:-8],
+        [_resultView.leadingAnchor constraintEqualToAnchor:resultPanel.contentView.leadingAnchor constant:8],
+        [_resultView.trailingAnchor constraintEqualToAnchor:resultPanel.contentView.trailingAnchor constant:-8]
+    ]];
+    NSLayoutConstraint *resultHeight = [resultPanel.heightAnchor constraintEqualToConstant:260];
     resultHeight.priority = UILayoutPriorityDefaultHigh;
     resultHeight.active = YES;
-    [_resultSection addArrangedSubview:_resultView];
+    [_resultSection addArrangedSubview:resultPanel];
     _shareButton = [UIButton buttonWithType:UIButtonTypeSystem];
     UIButtonConfiguration *shareConfiguration = [UIButtonConfiguration tintedButtonConfiguration];
     shareConfiguration.title = @"分享或保存结果";
@@ -411,6 +476,29 @@
 - (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
     [super traitCollectionDidChange:previousTraitCollection];
     [self updatePhotoLayout];
+    [self updateBackground];
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _backgroundGradient.frame = self.view.bounds;
+    [CATransaction commit];
+}
+
+- (void)updateBackground {
+    BOOL dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+    UIColor *start = dark ? [UIColor colorWithRed:0.07 green:0.09 blue:0.19 alpha:1]
+                          : [UIColor colorWithRed:0.90 green:0.93 blue:0.99 alpha:1];
+    UIColor *middle = dark ? [UIColor colorWithRed:0.08 green:0.16 blue:0.23 alpha:1]
+                           : [UIColor colorWithRed:0.93 green:0.96 blue:0.99 alpha:1];
+    UIColor *end = dark ? [UIColor colorWithRed:0.08 green:0.19 blue:0.21 alpha:1]
+                        : [UIColor colorWithRed:0.87 green:0.95 blue:0.95 alpha:1];
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _backgroundGradient.colors = @[(__bridge id)start.CGColor, (__bridge id)middle.CGColor, (__bridge id)end.CGColor];
+    [CATransaction commit];
 }
 
 - (void)updatePhotoLayout {
