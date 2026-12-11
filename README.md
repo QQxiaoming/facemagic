@@ -39,3 +39,7 @@ ctest --test-dir engine/build --output-on-failure
 ## GitHub Actions
 
 `iOS engine` 工作流构建 iOS 真机 arm64 应用和静态引擎，在模拟器上运行无模型的错误处理测试，并上传 `facemagic-ios-engine` 和 `FaceMagic` 工件。CI 分别缓存 OpenCV 和 ONNX Runtime 下载包，并在每次使用时校验 SHA-256。IPA 未签名，不能直接安装；需要使用有效的 Apple 开发者签名和描述文件重新签名。CI 不包含模型、实际融合效果测试或真机测试。
+
+### 在浏览器中预览
+
+在 GitHub Actions 的 iOS 工作流运行完成后，下载 `FaceMagic-simulator` 工件并解压外层下载包，将其中的 `FaceMagic-simulator.zip` 上传至 [Appetize.io](https://appetize.io/) 即可在浏览器中运行模拟器。该构建不包含模型，因此不能直接测试融合功能。上传应用或照片到第三方服务前，请确认其隐私和使用条款。

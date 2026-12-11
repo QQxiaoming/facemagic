@@ -114,6 +114,22 @@ jobs:
           xcrun simctl spawn "$device" "$GITHUB_WORKSPACE/engine/build-simulator/Release-iphonesimulator/engine_smoke_test.app/engine_smoke_test"
           xcrun simctl spawn "$device" "$GITHUB_WORKSPACE/engine/build-simulator/Release-iphonesimulator/face_processor_test.app/face_processor_test"
 
+      - name: Package simulator app
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd engine/build-simulator/Release-iphonesimulator
+          test -x FaceMagic.app/FaceMagic
+          test -f FaceMagic.app/Info.plist
+          zip -qry "$RUNNER_TEMP/FaceMagic-simulator.zip" FaceMagic.app
+
+      - name: Upload simulator app
+        uses: actions/upload-artifact@v6
+        with:
+          name: FaceMagic-simulator
+          path: ${{ runner.temp }}/FaceMagic-simulator.zip
+          if-no-files-found: error
+
       - name: Package IPA
         shell: bash
         run: |
