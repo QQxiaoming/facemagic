@@ -990,6 +990,11 @@
 
 @implementation AppDelegate
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions {
+    NSError *cleanupError = nil;
+    if (![FaceProcessor removeAbandonedVideoFramesInDirectory:
+            [NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES] error:&cleanupError]) {
+        NSLog(@"无法清理上次运行遗留的视频帧：%@", cleanupError);
+    }
     self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
     MainViewController *input = [MainViewController new];
     input.resultController = [UIViewController new];

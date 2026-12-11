@@ -28,6 +28,47 @@ static bool testVideoWritingFailure() {
         VideoWritingFailure(nil, nil) == nil;
 }
 
+static bool testAbandonedVideoFrameCleanup(NSURL *directory) {
+    NSFileManager *files = NSFileManager.defaultManager;
+    NSURL *temporary = [directory URLByAppendingPathComponent:@"cleanup-test" isDirectory:YES];
+    NSURL *stale = [temporary URLByAppendingPathComponent:
+        [@"FaceMagic-frames-" stringByAppendingString:NSUUID.UUID.UUIDString] isDirectory:YES];
+    NSURL *unrelated = [temporary URLByAppendingPathComponent:@"other-task" isDirectory:YES];
+    NSURL *invalidName = [temporary URLByAppendingPathComponent:@"FaceMagic-frames-not-a-uuid" isDirectory:YES];
+    NSURL *regularFile = [temporary URLByAppendingPathComponent:
+        [@"FaceMagic-frames-" stringByAppendingString:NSUUID.UUID.UUIDString]];
+    NSURL *symbolicLink = [temporary URLByAppendingPathComponent:
+        [@"FaceMagic-frames-" stringByAppendingString:NSUUID.UUID.UUIDString]];
+    NSError *error = nil;
+    for (NSURL *url in @[stale, unrelated, invalidName]) {
+        if (![files createDirectoryAtURL:url withIntermediateDirectories:YES attributes:nil error:&error]) {
+            NSLog(@"Cannot create cleanup fixture: %@", error);
+            return false;
+        }
+    }
+    if (![[NSData data] writeToURL:[stale URLByAppendingPathComponent:@"000000.jpg"]
+                          options:0 error:&error] ||
+        ![[NSData data] writeToURL:regularFile options:0 error:&error] ||
+        ![files createSymbolicLinkAtURL:symbolicLink withDestinationURL:unrelated error:&error]) {
+        NSLog(@"Cannot create cleanup file fixture: %@", error);
+        return false;
+    }
+    if (![FaceProcessor removeAbandonedVideoFramesInDirectory:temporary error:&error] ||
+        [files fileExistsAtPath:stale.path]) {
+        NSLog(@"Abandoned frame directory was not removed: %@", error);
+        return false;
+    }
+    for (NSURL *url in @[unrelated, invalidName, regularFile, symbolicLink]) {
+        if (![files fileExistsAtPath:url.path]) {
+            NSLog(@"Cleanup removed an unrelated entry: %@", url);
+            return false;
+        }
+    }
+    error = nil;
+    return ![FaceProcessor removeAbandonedVideoFramesInDirectory:
+        [temporary URLByAppendingPathComponent:@"missing"] error:&error] && error != nil;
+}
+
 static bool testVideoFrameUtilities() {
     cv::Mat frame(2, 3, CV_8UC1);
     for (int y = 0; y < frame.rows; ++y) {
@@ -109,6 +150,10 @@ int main(void) {
                                         isDirectory:YES];
         if (![files createDirectoryAtURL:directory withIntermediateDirectories:YES attributes:nil error:&error]) {
             NSLog(@"Cannot create test directory: %@", error);
+            return 1;
+        }
+        if (!testAbandonedVideoFrameCleanup(directory)) {
+            NSLog(@"Abandoned video frame cleanup failed");
             return 1;
         }
         NSURL *templates = [TemplateStore directoryInDocumentsURL:directory error:&error];

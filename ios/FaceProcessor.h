@@ -3,6 +3,8 @@
 NS_ASSUME_NONNULL_BEGIN
 
 @interface FaceProcessor : NSObject
+// Call at launch, before any video task can create an active frame directory.
++ (BOOL)removeAbandonedVideoFramesInDirectory:(NSURL *)directory error:(NSError **)error;
 + (nullable NSURL *)modelDirectoryInDocumentsURL:(NSURL *)documentsURL error:(NSError **)error;
 + (BOOL)validateModelDirectory:(NSURL *)modelURL error:(NSError **)error;
 + (nullable UIImage *)swapSource:(UIImage *)source

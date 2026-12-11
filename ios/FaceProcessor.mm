@@ -165,7 +165,8 @@ static NSError *ExtractVideoFrames(AVAsset *asset, AVAssetTrack *track, const Vi
 
 static NSError *WriteVideoFramesOnce(AVAsset *asset, AVAssetTrack *audioTrack, const VideoGeometry &geometry,
                                      NSURL *directory, const std::vector<CMTime> &times, NSURL *outputURL,
-                                     void (^progress)(double)) {
+                                     size_t &completedFrames, void (^progress)(double)) {
+    completedFrames = 0;
     NSError *failure = nil;
     AVAssetReader *audioReader = nil;
     AVAssetReaderTrackOutput *audioOutput = nil;
@@ -329,7 +330,8 @@ static NSError *WriteVideoFramesOnce(AVAsset *asset, AVAssetTrack *audioTrack, c
                     failure = writer.error ?: ProcessingError(@"无法写入处理后的视频帧。");
                     break;
                 }
-                if (progress) progress(0.9 + 0.09 * double(index + 1) / double(times.size()));
+                completedFrames = index + 1;
+                if (progress) progress(0.9 + 0.09 * double(completedFrames) / double(times.size()));
             }
         }
     } catch (...) {
@@ -375,10 +377,11 @@ static NSError *WriteVideoFramesOnce(AVAsset *asset, AVAssetTrack *audioTrack, c
 
 static NSError *WriteVideoFrames(AVAsset *asset, AVAssetTrack *audioTrack, const VideoGeometry &geometry,
                                  NSURL *directory, const std::vector<CMTime> &times, NSURL *outputURL,
-                                 void (^progress)(double)) {
+                                 size_t &completedFrames, void (^progress)(double)) {
     for (int attempt = 0;; ++attempt) {
         [[NSFileManager defaultManager] removeItemAtURL:outputURL error:nil];
-        NSError *failure = WriteVideoFramesOnce(asset, audioTrack, geometry, directory, times, outputURL, progress);
+        NSError *failure = WriteVideoFramesOnce(asset, audioTrack, geometry, directory, times, outputURL,
+                                               completedFrames, progress);
         if (!failure) return nil;
         if (attempt >= 2 || !IsMediaInterruption(failure)) return failure;
         NSLog(@"Video writing interrupted; retrying");
@@ -387,6 +390,26 @@ static NSError *WriteVideoFrames(AVAsset *asset, AVAssetTrack *audioTrack, const
 }
 
 @implementation FaceProcessor
+
++ (BOOL)removeAbandonedVideoFramesInDirectory:(NSURL *)directory error:(NSError **)error {
+    NSFileManager *files = NSFileManager.defaultManager;
+    NSArray<NSURL *> *contents = [files contentsOfDirectoryAtURL:directory
+        includingPropertiesForKeys:@[NSURLIsDirectoryKey, NSURLIsSymbolicLinkKey] options:0 error:error];
+    if (!contents) return NO;
+    NSString *prefix = @"FaceMagic-frames-";
+    for (NSURL *url in contents) {
+        NSString *name = url.lastPathComponent;
+        if (![name hasPrefix:prefix] ||
+            ![[NSUUID alloc] initWithUUIDString:[name substringFromIndex:prefix.length]]) continue;
+        NSNumber *isDirectory = nil;
+        NSNumber *isSymbolicLink = nil;
+        if (![url getResourceValue:&isDirectory forKey:NSURLIsDirectoryKey error:error] ||
+            ![url getResourceValue:&isSymbolicLink forKey:NSURLIsSymbolicLinkKey error:error]) return NO;
+        if (isDirectory.boolValue && !isSymbolicLink.boolValue &&
+            ![files removeItemAtURL:url error:error]) return NO;
+    }
+    return YES;
+}
 
 + (NSURL *)modelDirectoryInDocumentsURL:(NSURL *)documentsURL error:(NSError **)error {
     NSURL *directory = [documentsURL URLByAppendingPathComponent:@"Models" isDirectory:YES];
@@ -489,6 +512,7 @@ static NSError *WriteVideoFrames(AVAsset *asset, AVAssetTrack *audioTrack, const
     ScopedFileRemoval frameCleanup(frameDirectory);
     NSString *stage = @"准备";
     std::vector<CMTime> times;
+    size_t completedFrames = 0;
 
     try {
         cv::Mat sourceImage = DecodeImage(source);
@@ -588,7 +612,8 @@ static NSError *WriteVideoFrames(AVAsset *asset, AVAssetTrack *audioTrack, const
                     }
                     ++swappedFrameCount;
                 }
-                if (progress) progress(0.1 + 0.8 * double(index + 1) / double(times.size()));
+                completedFrames = index + 1;
+                if (progress) progress(0.1 + 0.8 * double(completedFrames) / double(times.size()));
             }
         }
         engine.reset();
@@ -598,10 +623,12 @@ static NSError *WriteVideoFrames(AVAsset *asset, AVAssetTrack *audioTrack, const
         }
 
         stage = @"编码结果视频";
-        failure = WriteVideoFrames(asset, audioTrack, geometry, frameDirectory, times, outputURL, progress);
+        completedFrames = 0;
+        failure = WriteVideoFrames(asset, audioTrack, geometry, frameDirectory, times, outputURL,
+                                   completedFrames, progress);
         if (failure) {
             if (error) *error = VideoProcessingError(failure,
-                [NSString stringWithFormat:@"%@，共 %zu 帧", stage, times.size()]);
+                [NSString stringWithFormat:@"%@，已处理 %zu/%zu 帧", stage, completedFrames, times.size()]);
             return nil;
         }
         outputCleanup.keep();
@@ -609,8 +636,11 @@ static NSError *WriteVideoFrames(AVAsset *asset, AVAssetTrack *audioTrack, const
         return outputURL;
     } catch (const std::exception &exception) {
         NSString *detail = [NSString stringWithUTF8String:exception.what()];
+        NSString *context = [stage isEqualToString:@"读取视频画面"]
+            ? [NSString stringWithFormat:@"%@，已读取 %zu 帧", stage, times.size()]
+            : [NSString stringWithFormat:@"%@，已处理 %zu/%zu 帧", stage, completedFrames, times.size()];
         if (error) *error = VideoProcessingError(
-            ProcessingError([NSString stringWithFormat:@"处理失败：%@", detail ?: @"未知错误"]), stage);
+            ProcessingError([NSString stringWithFormat:@"处理失败：%@", detail ?: @"未知错误"]), context);
     }
     return nil;
 }
