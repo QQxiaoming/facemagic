@@ -42,4 +42,4 @@ ctest --test-dir engine/build --output-on-failure
 
 ### 在浏览器中预览
 
-在 GitHub Actions 的 iOS 工作流运行完成后，下载 `FaceMagic-simulator` 工件并解压外层下载包，将其中的 `FaceMagic-simulator.zip` 上传至 [Appetize.io](https://appetize.io/) 即可在浏览器中运行模拟器。该构建不包含模型，因此不能直接测试融合功能。上传应用或照片到第三方服务前，请确认其隐私和使用条款。
+在 GitHub Actions 的 iOS 工作流上传 `FaceMagic-simulator` 工件后，即可下载并解压外层下载包，将其中的 `FaceMagic-simulator.zip` 上传至 [Appetize.io](https://appetize.io/) 在浏览器中运行模拟器。工件在测试前上传，不代表测试已通过；请查看工作流最终结果。该构建不包含模型，因此不能直接测试融合功能。上传应用或照片到第三方服务前，请确认其隐私和使用条款。
