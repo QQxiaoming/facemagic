@@ -1,4 +1,4 @@
-name: iOS engine
+name: iOS
 
 on:
   push:
@@ -15,18 +15,18 @@ jobs:
       ONNX_VERSION: 1.19.2
       ONNX_SHA256: fa133c8fe6238445a0dd3e8447baa5c7d16f418caa8e576c7e253ba77b27b61b
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Cache OpenCV archive
         id: opencv-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: ${{ runner.temp }}/facemagic-deps/opencv.zip
           key: ios-opencv-${{ env.OPENCV_VERSION }}-${{ env.OPENCV_SHA256 }}
 
       - name: Cache ONNX Runtime archive
         id: onnx-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: ${{ runner.temp }}/facemagic-deps/onnx.nupkg
           key: ios-onnx-${{ env.ONNX_VERSION }}-${{ env.ONNX_SHA256 }}
@@ -90,13 +90,6 @@ jobs:
             -DONNXRUNTIME_LIBRARY="$onnx/onnxruntime"
           cmake --build engine/build-ios --config Release
 
-      - name: Upload engine library
-        uses: actions/upload-artifact@v4
-        with:
-          name: facemagic-ios-engine
-          path: engine/build-ios/Release-iphoneos/libfacemagic_engine.a
-          if-no-files-found: error
-
       - name: Build and run simulator tests
         shell: bash
         run: |
@@ -121,7 +114,7 @@ jobs:
           xcrun simctl spawn "$device" "$GITHUB_WORKSPACE/engine/build-simulator/Release-iphonesimulator/engine_smoke_test.app/engine_smoke_test"
           xcrun simctl spawn "$device" "$GITHUB_WORKSPACE/engine/build-simulator/Release-iphonesimulator/face_processor_test.app/face_processor_test"
 
-      - name: Package unsigned IPA
+      - name: Package IPA
         shell: bash
         run: |
           set -euo pipefail
@@ -130,11 +123,10 @@ jobs:
           test -x "$RUNNER_TEMP/ipa/Payload/FaceMagic.app/FaceMagic"
           test -f "$RUNNER_TEMP/ipa/Payload/FaceMagic.app/Info.plist"
           cd "$RUNNER_TEMP/ipa"
-          zip -qry "$RUNNER_TEMP/FaceMagic-unsigned.ipa" Payload
+          zip -qry "$RUNNER_TEMP/FaceMagic.ipa" Payload
 
-      - name: Upload unsigned IPA
-        uses: actions/upload-artifact@v4
+      - name: Upload IPA
+        uses: actions/upload-artifact@v6
         with:
-          name: FaceMagic-unsigned
-          path: ${{ runner.temp }}/FaceMagic-unsigned.ipa
+          path: ${{ runner.temp }}/FaceMagic.ipa
           if-no-files-found: error
