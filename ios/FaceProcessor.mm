@@ -30,8 +30,10 @@ static cv::Mat DecodeImage(UIImage *image) {
 }
 
 static cv::Mat AffineMatrix(CGAffineTransform transform, double offsetX, double offsetY) {
-    return (cv::Mat_<double>(2, 3) << transform.a, transform.c, transform.tx - offsetX,
-            transform.b, transform.d, transform.ty - offsetY);
+    return (cv::Mat_<double>(2, 3) << transform.a, transform.c,
+            transform.tx - offsetX + 0.5 * (transform.a + transform.c - 1.0),
+            transform.b, transform.d,
+            transform.ty - offsetY + 0.5 * (transform.b + transform.d - 1.0));
 }
 
 class ScopedFileRemoval {
