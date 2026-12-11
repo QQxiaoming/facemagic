@@ -10,6 +10,7 @@
 #import <AVFoundation/AVFoundation.h>
 #import "FaceProcessor.h"
 #import "VideoFrameUtilities.h"
+#import "VideoProcessingErrors.h"
 #include "VideoAudioPacing.h"
 
 static NSError *ProcessingError(NSString *message) {
@@ -63,14 +64,6 @@ private:
     __strong NSURL *url_;
     bool keep_ = false;
 };
-
-static bool IsMediaInterruption(NSError *error) {
-    for (NSError *cause = error; cause; cause = cause.userInfo[NSUnderlyingErrorKey]) {
-        if ([cause.domain isEqualToString:AVFoundationErrorDomain] &&
-            cause.code == AVErrorOperationInterrupted) return true;
-    }
-    return false;
-}
 
 static std::string VideoFramePath(NSURL *directory, size_t index) {
     NSURL *url = [directory URLByAppendingPathComponent:
@@ -356,7 +349,7 @@ static NSError *WriteVideoFramesOnce(AVAsset *asset, AVAssetTrack *audioTrack, c
         audioPacing->finishVideo();
     }
     dispatch_group_wait(audioGroup, DISPATCH_TIME_FOREVER);
-    if (!failure && audioFailure) failure = audioFailure;
+    failure = VideoWritingFailure(failure, audioFailure);
     if (!failure && audioReader.status == AVAssetReaderStatusFailed) {
         failure = audioReader.error ?: ProcessingError(@"读取视频音轨失败。");
     }

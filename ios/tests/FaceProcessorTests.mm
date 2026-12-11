@@ -3,11 +3,29 @@
 #import "FaceProcessor.h"
 #import "TemplateStore.h"
 #import "VideoFrameUtilities.h"
+#import "VideoProcessingErrors.h"
 #include <opencv2/imgproc.hpp>
 #include <stdexcept>
 
 static void releaseTestPixels(void *context, const void *) {
     ++*static_cast<int *>(context);
+}
+
+static bool testVideoWritingFailure() {
+    NSError *interruption = [NSError errorWithDomain:AVFoundationErrorDomain
+        code:AVErrorOperationInterrupted userInfo:nil];
+    NSError *wrappedInterruption = [NSError errorWithDomain:@"FaceMagic" code:2
+        userInfo:@{NSUnderlyingErrorKey: interruption}];
+    NSError *videoFailure = [NSError errorWithDomain:@"FaceMagic" code:1 userInfo:nil];
+    NSError *audioFailure = [NSError errorWithDomain:NSOSStatusErrorDomain code:-1 userInfo:nil];
+
+    return VideoWritingFailure(videoFailure, interruption) == interruption &&
+        IsMediaInterruption(VideoWritingFailure(videoFailure, wrappedInterruption)) &&
+        VideoWritingFailure(nil, audioFailure) == audioFailure &&
+        VideoWritingFailure(videoFailure, audioFailure) == videoFailure &&
+        VideoWritingFailure(interruption, audioFailure) == interruption &&
+        VideoWritingFailure(videoFailure, nil) == videoFailure &&
+        VideoWritingFailure(nil, nil) == nil;
 }
 
 static bool testVideoFrameUtilities() {
@@ -55,6 +73,10 @@ static bool testVideoFrameUtilities() {
 
 int main(void) {
     @autoreleasepool {
+        if (!testVideoWritingFailure()) {
+            NSLog(@"Video writing lost the original media interruption error");
+            return 1;
+        }
         if (!testVideoFrameUtilities()) {
             NSLog(@"Video rotation or exception cleanup failed");
             return 1;
