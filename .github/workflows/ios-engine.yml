@@ -9,20 +9,56 @@ jobs:
   build-engine:
     name: Build iOS device engine
     runs-on: macos-15-intel
+    env:
+      OPENCV_VERSION: 4.10.0
+      OPENCV_SHA256: cbd21c62a4cfdd4cfe7e69c8601d23976e2d2bd05a912d0759debb3052c257db
+      ONNX_VERSION: 1.19.2
+      ONNX_SHA256: fa133c8fe6238445a0dd3e8447baa5c7d16f418caa8e576c7e253ba77b27b61b
     steps:
       - uses: actions/checkout@v4
 
-      - name: Download iOS dependencies
+      - name: Cache OpenCV archive
+        id: opencv-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/facemagic-deps/opencv.zip
+          key: ios-opencv-${{ env.OPENCV_VERSION }}-${{ env.OPENCV_SHA256 }}
+
+      - name: Cache ONNX Runtime archive
+        id: onnx-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/facemagic-deps/onnx.nupkg
+          key: ios-onnx-${{ env.ONNX_VERSION }}-${{ env.ONNX_SHA256 }}
+
+      - name: Download OpenCV
+        if: steps.opencv-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/facemagic-deps"
+          curl --fail --location --retry 3 --connect-timeout 30 \
+            -o "$RUNNER_TEMP/facemagic-deps/opencv.zip" \
+            "https://github.com/opencv/opencv/releases/download/$OPENCV_VERSION/opencv-$OPENCV_VERSION-ios-framework.zip"
+
+      - name: Download ONNX Runtime
+        if: steps.onnx-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/facemagic-deps"
+          curl --fail --location --retry 3 --connect-timeout 30 \
+            -o "$RUNNER_TEMP/facemagic-deps/onnx.nupkg" \
+            "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/$ONNX_VERSION/microsoft.ml.onnxruntime.$ONNX_VERSION.nupkg"
+
+      - name: Verify and extract iOS dependencies
         shell: bash
         run: |
           set -euo pipefail
           deps="$RUNNER_TEMP/facemagic-deps"
           mkdir -p "$deps/opencv" "$deps/onnx"
 
-          curl --fail --location --retry 3 --connect-timeout 30 \
-            -o "$deps/opencv.zip" \
-            https://github.com/opencv/opencv/releases/download/4.10.0/opencv-4.10.0-ios-framework.zip
-          echo "cbd21c62a4cfdd4cfe7e69c8601d23976e2d2bd05a912d0759debb3052c257db  $deps/opencv.zip" | shasum -a 256 -c -
+          echo "$OPENCV_SHA256  $deps/opencv.zip" | shasum -a 256 -c -
           unzip -q "$deps/opencv.zip" -d "$deps/opencv"
           opencv_framework="$(find "$deps/opencv" -type d -name opencv2.framework -print -quit)"
           if [[ -z "$opencv_framework" ]]; then
@@ -31,10 +67,7 @@ jobs:
           fi
           echo "OPENCV_FRAMEWORK=$opencv_framework" >> "$GITHUB_ENV"
 
-          curl --fail --location --retry 3 --connect-timeout 30 \
-            -o "$deps/onnx.nupkg" \
-            https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.19.2/microsoft.ml.onnxruntime.1.19.2.nupkg
-          echo "fa133c8fe6238445a0dd3e8447baa5c7d16f418caa8e576c7e253ba77b27b61b  $deps/onnx.nupkg" | shasum -a 256 -c -
+          echo "$ONNX_SHA256  $deps/onnx.nupkg" | shasum -a 256 -c -
           unzip -p "$deps/onnx.nupkg" runtimes/ios/native/onnxruntime.xcframework.zip > "$deps/onnx-ios.zip"
           unzip -q "$deps/onnx-ios.zip" -d "$deps/onnx"
 
