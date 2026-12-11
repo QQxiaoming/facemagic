@@ -17,6 +17,9 @@ public:
     ~FaceFusion();
     int setSource(const cv::Mat &source_img, uint32_t id = 0);
     void clearSource(void);
+    void setReleaseModelsAfterSwap(bool release) {
+        m_releaseModelsAfterSwap = release;
+    }
     int setReference(const cv::Mat &reference_img, uint32_t id = 0);
     void clearReference(void);
     int runSwap(const cv::Mat &target_img, 
@@ -122,6 +125,7 @@ private:
     Lazy<StyleganexAge> m_styleganexage_net;
 
     bool m_source = false;
+    bool m_releaseModelsAfterSwap = true;
     std::vector<std::vector<float>> m_source_face_embedding_arr;
     std::vector<std::vector<float>> m_reference_face_embedding_arr;
 

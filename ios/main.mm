@@ -3,6 +3,8 @@
 #import <PhotosUI/PhotosUI.h>
 #import <ImageIO/ImageIO.h>
 #import <QuartzCore/QuartzCore.h>
+#import <AVKit/AVKit.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import "FaceProcessor.h"
 #import "TemplateStore.h"
 
@@ -36,6 +38,7 @@
 @interface PhotoCard : UIControl
 - (instancetype)initWithTitle:(NSString *)title detail:(NSString *)detail symbol:(NSString *)symbol;
 - (void)setPhoto:(UIImage *)photo;
+- (void)setVideoSelected;
 @end
 
 @implementation PhotoCard {
@@ -143,6 +146,14 @@
     _placeholder.hidden = photo != nil;
     self.accessibilityLabel = _photoTitle;
     self.accessibilityValue = photo ? @"已选择照片" : @"未选择照片";
+}
+
+- (void)setVideoSelected {
+    _photoView.image = [UIImage systemImageNamed:@"video.fill"];
+    _photoView.tintColor = UIColor.systemIndigoColor;
+    _placeholder.hidden = YES;
+    self.accessibilityLabel = _photoTitle;
+    self.accessibilityValue = @"已选择视频";
 }
 
 - (void)setHighlighted:(BOOL)highlighted {
@@ -294,9 +305,12 @@
     UIImage *_source;
     UIImage *_target;
     UIImage *_result;
+    NSURL *_targetVideoURL;
+    NSURL *_resultVideoURL;
     NSURL *_modelURL;
     BOOL _modelsReady;
     BOOL _selectingSource;
+    BOOL _selectingVideo;
     BOOL _busy;
     CAGradientLayer *_backgroundGradient;
     PhotoCard *_sourceCard;
@@ -311,7 +325,7 @@
     UIActivityIndicatorView *_activity;
     UIProgressView *_progressView;
     UILabel *_progressLabel;
-    BOOL _processingPhoto;
+    BOOL _processingMedia;
     UIButton *_modelButton;
     UIButton *_processButton;
     UIButton *_previewButton;
@@ -365,14 +379,15 @@
         preferredWidth
     ]];
 
-    UILabel *intro = [self label:@"选择两张照片，创建人脸融合效果。" style:UIFontTextStyleSubheadline color:UIColor.secondaryLabelColor];
+    UILabel *intro = [self label:@"选择源人脸照片和目标照片或视频，创建人脸融合效果。"
+        style:UIFontTextStyleSubheadline color:UIColor.secondaryLabelColor];
     [stack addArrangedSubview:intro];
 
     _photoStack = [UIStackView new];
     _photoStack.spacing = 12;
     _photoStack.distribution = UIStackViewDistributionFillEqually;
     _sourceCard = [[PhotoCard alloc] initWithTitle:@"源人脸" detail:@"选择模板或自定义照片" symbol:@"person.crop.square"];
-    _targetCard = [[PhotoCard alloc] initWithTitle:@"目标照片" detail:@"选择需要融合的照片" symbol:@"photo"];
+    _targetCard = [[PhotoCard alloc] initWithTitle:@"目标媒体" detail:@"选择照片或视频" symbol:@"photo"];
     [_sourceCard addTarget:self action:@selector(selectSource) forControlEvents:UIControlEventTouchUpInside];
     [_targetCard addTarget:self action:@selector(selectTarget) forControlEvents:UIControlEventTouchUpInside];
     [_photoStack addArrangedSubview:_sourceCard];
@@ -432,7 +447,8 @@
     statusRow.spacing = 8;
     _activity = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
     _activity.hidesWhenStopped = YES;
-    _status = [self label:@"选择两张照片后即可开始，所有处理均在本机进行。" style:UIFontTextStyleFootnote color:UIColor.secondaryLabelColor];
+    _status = [self label:@"选择源人脸照片和目标媒体后即可开始，所有处理均在本机进行。"
+        style:UIFontTextStyleFootnote color:UIColor.secondaryLabelColor];
     [statusRow addArrangedSubview:_activity];
     [statusRow addArrangedSubview:_status];
     [stack addArrangedSubview:statusRow];
@@ -469,7 +485,7 @@
         [resultStack.widthAnchor constraintLessThanOrEqualToConstant:640],
         resultWidth
     ]];
-    _emptyResultLabel = [self label:@"暂无融合结果，请在输入页面选择照片并开始融合。"
+    _emptyResultLabel = [self label:@"暂无融合结果，请在输入页面选择源人脸照片和目标媒体后开始处理。"
         style:UIFontTextStyleBody color:UIColor.secondaryLabelColor];
     [resultStack addArrangedSubview:_emptyResultLabel];
     _resultSection = [UIStackView new];
@@ -574,13 +590,15 @@
     _sourceCard.enabled = !_busy;
     _targetCard.enabled = !_busy;
     _modelButton.enabled = !_busy;
-    _processButton.enabled = !_busy && _source && _target && _modelsReady;
-    _previewButton.enabled = !_busy && _result;
-    _shareButton.enabled = !_busy && _result;
-    _saveButton.enabled = !_busy && _result;
-    _resultSection.hidden = _result == nil;
-    _emptyResultLabel.hidden = _result != nil;
-    _emptyResultLabel.text = _busy ? @"正在处理，请稍候。" : @"暂无融合结果，请在输入页面选择照片并开始融合。";
+    BOOL hasResult = _result || _resultVideoURL;
+    _processButton.enabled = !_busy && _source && (_target || _targetVideoURL) && _modelsReady;
+    _previewButton.enabled = !_busy && hasResult;
+    _shareButton.enabled = !_busy && hasResult;
+    _saveButton.enabled = !_busy && hasResult;
+    _resultSection.hidden = !hasResult;
+    _emptyResultLabel.hidden = hasResult;
+    _emptyResultLabel.text = _busy ? @"正在处理，请稍候。" :
+        @"暂无融合结果，请在输入页面选择源人脸照片和目标媒体后开始处理。";
     if (_busy) {
         [_activity startAnimating];
     } else {
@@ -628,16 +646,44 @@
         _source = image;
         [_sourceCard setPhoto:image];
     } else {
+        if (_targetVideoURL) [[NSFileManager defaultManager] removeItemAtURL:_targetVideoURL error:nil];
+        _targetVideoURL = nil;
         _target = image;
         [_targetCard setPhoto:image];
     }
-    _result = nil;
-    _resultView.image = nil;
+    [self clearResult];
     _status.text = @"照片和模型仅在此设备上处理。";
 }
-- (void)selectTarget { [self selectPhoto:NO]; }
+- (void)clearResult {
+    if (_resultVideoURL) [[NSFileManager defaultManager] removeItemAtURL:_resultVideoURL error:nil];
+    _resultVideoURL = nil;
+    _result = nil;
+    _resultView.image = nil;
+}
+
+- (void)selectTarget {
+    if (_busy) return;
+    UIAlertController *menu = [UIAlertController alertControllerWithTitle:@"选择目标媒体"
+        message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+    [menu addAction:[UIAlertAction actionWithTitle:@"选择照片" style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction *action) { [self selectPhoto:NO]; }]];
+    [menu addAction:[UIAlertAction actionWithTitle:@"选择视频" style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction *action) { [self selectVideo]; }]];
+    [menu addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    menu.popoverPresentationController.sourceView = _targetCard;
+    menu.popoverPresentationController.sourceRect = _targetCard.bounds;
+    [self presentViewController:menu animated:YES completion:nil];
+}
 
 - (void)selectPhoto:(BOOL)source {
+    [self selectMediaSource:source video:NO];
+}
+
+- (void)selectVideo {
+    [self selectMediaSource:NO video:YES];
+}
+
+- (void)selectMediaSource:(BOOL)source video:(BOOL)video {
     if (_busy) return;
     _busy = YES;
     [self updateControls];
@@ -651,8 +697,9 @@
                     UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, self->_status.text);
                 }
                 self->_selectingSource = source;
+                self->_selectingVideo = video;
                 PHPickerConfiguration *config = [PHPickerConfiguration new];
-                config.filter = [PHPickerFilter imagesFilter];
+                config.filter = video ? [PHPickerFilter videosFilter] : [PHPickerFilter imagesFilter];
                 config.selectionLimit = 1;
                 PHPickerViewController *picker = [[PHPickerViewController alloc] initWithConfiguration:config];
                 picker.delegate = self;
@@ -666,6 +713,52 @@
     PHPickerResult *selection = results.firstObject;
     if (!selection) return;
     BOOL source = _selectingSource;
+    BOOL video = _selectingVideo;
+    if (video) {
+        NSItemProvider *provider = selection.itemProvider;
+        NSString *typeIdentifier = UTTypeMovie.identifier;
+        if (![provider hasItemConformingToTypeIdentifier:typeIdentifier]) {
+            _status.text = @"无法读取所选视频。";
+            UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, _status.text);
+            return;
+        }
+        _busy = YES;
+        _status.text = @"正在读取视频…";
+        [self updateControls];
+        [provider loadFileRepresentationForTypeIdentifier:typeIdentifier
+            completionHandler:^(NSURL *fileURL, NSError *error) {
+                NSURL *copiedURL = nil;
+                if (fileURL && !error) {
+                    NSString *extension = fileURL.pathExtension.length ? fileURL.pathExtension : @"mov";
+                    copiedURL = [NSURL fileURLWithPath:[NSTemporaryDirectory()
+                        stringByAppendingPathComponent:[NSString stringWithFormat:
+                            @"FaceMagic-input-%@.%@", NSUUID.UUID.UUIDString, extension]]];
+                    NSError *copyError = nil;
+                    if (![[NSFileManager defaultManager] copyItemAtURL:fileURL toURL:copiedURL error:&copyError]) {
+                        error = copyError;
+                        copiedURL = nil;
+                    }
+                }
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    self->_busy = NO;
+                    if (error || !copiedURL) {
+                        self->_status.text = error.localizedDescription ?: @"无法读取所选视频。";
+                        UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, self->_status.text);
+                    } else {
+                        if (self->_targetVideoURL) {
+                            [[NSFileManager defaultManager] removeItemAtURL:self->_targetVideoURL error:nil];
+                        }
+                        self->_targetVideoURL = copiedURL;
+                        self->_target = nil;
+                        [self->_targetCard setVideoSelected];
+                        [self clearResult];
+                        self->_status.text = @"视频和模型仅在此设备上处理。";
+                    }
+                    [self refreshModels];
+                });
+            }];
+        return;
+    }
     if (![selection.itemProvider canLoadObjectOfClass:UIImage.class]) {
         _status.text = @"无法读取所选图片。";
         UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, _status.text);
@@ -713,41 +806,60 @@
 - (void)process {
     if (_busy) return;
     [self refreshModels];
-    if (!_source || !_target || !_modelsReady) return;
+    if (!_source || (!_target && !_targetVideoURL) || !_modelsReady) return;
     _busy = YES;
-    _result = nil;
-    _resultView.image = nil;
-    _processingPhoto = YES;
+    [self clearResult];
+    _processingMedia = YES;
     _progressView.progress = 0;
     _progressView.hidden = NO;
     _progressLabel.hidden = NO;
-    _progressLabel.text = @"融合阶段进度（估算）：0%";
-    _status.text = @"正在本机处理，请稍候…";
+    BOOL video = _targetVideoURL != nil;
+    BOOL idleTimerWasDisabled = UIApplication.sharedApplication.idleTimerDisabled;
+    if (video) UIApplication.sharedApplication.idleTimerDisabled = YES;
+    _progressLabel.text = video ? @"视频处理进度：0%" : @"融合阶段进度（估算）：0%";
+    _status.text = video ? @"正在本机逐帧处理视频，请稍候…" : @"正在本机处理，请稍候…";
     [self updateControls];
     UIImage *source = _source;
     UIImage *target = _target;
+    NSURL *targetVideoURL = _targetVideoURL;
     NSURL *url = _modelURL;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         @autoreleasepool {
             NSError *error = nil;
-            UIImage *result = [FaceProcessor swapSource:source target:target modelURL:url
+            void (^reportProgress)(double) = ^(double progress) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (!self->_processingMedia || progress < self->_progressView.progress) return;
+                    [self->_progressView setProgress:progress animated:YES];
+                    self->_progressLabel.text = video
+                        ? [NSString stringWithFormat:@"视频处理进度：%.0f%%", progress * 100]
+                        : [NSString stringWithFormat:@"融合阶段进度（估算）：%.0f%%", progress * 100];
+                });
+            };
+            UIImage *result = nil;
+            NSURL *resultVideoURL = nil;
+            if (video) {
+                resultVideoURL = [FaceProcessor swapSource:source videoURL:targetVideoURL modelURL:url
+                    progress:reportProgress error:&error];
+            } else {
+                result = [FaceProcessor swapSource:source target:target modelURL:url
                 progress:^(double progress) {
-                    dispatch_async(dispatch_get_main_queue(), ^{
-                        if (!self->_processingPhoto || progress < self->_progressView.progress) return;
-                        [self->_progressView setProgress:progress animated:YES];
-                        self->_progressLabel.text = [NSString stringWithFormat:@"融合阶段进度（估算）：%.0f%%", progress * 100];
-                    });
+                    reportProgress(progress);
                 } error:&error];
+            }
             dispatch_async(dispatch_get_main_queue(), ^{
-                self->_processingPhoto = NO;
+                if (video) UIApplication.sharedApplication.idleTimerDisabled = idleTimerWasDisabled;
+                self->_processingMedia = NO;
                 self->_progressView.hidden = YES;
                 self->_progressLabel.hidden = YES;
                 self->_busy = NO;
                 self->_result = result;
-                self->_resultView.image = result;
-                self->_status.text = result ? @"处理完成。" : (error.localizedDescription ?: @"处理失败。");
+                self->_resultVideoURL = resultVideoURL;
+                self->_resultView.image = result ?: (resultVideoURL
+                    ? [UIImage systemImageNamed:@"video.fill"] : nil);
+                self->_status.text = (result || resultVideoURL) ? @"处理完成。" :
+                    (error.localizedDescription ?: @"处理失败。");
                 [self refreshModels];
-                if (result) {
+                if (result || resultVideoURL) {
                     self.tabBarController.selectedIndex = 1;
                 } else {
                     self->_emptyResultLabel.text = self->_status.text;
@@ -759,8 +871,9 @@
 }
 
 - (void)saveToPhotos {
-    if (_busy || !_result) return;
+    if (_busy || (!_result && !_resultVideoURL)) return;
     UIImage *image = _result;
+    NSURL *videoURL = _resultVideoURL;
     _busy = YES;
     _status.text = @"正在保存到相册…";
     [self updateControls];
@@ -795,7 +908,11 @@
                 return;
             }
             [[PHPhotoLibrary sharedPhotoLibrary] performChanges:^{
-                [PHAssetChangeRequest creationRequestForAssetFromImage:image];
+                if (videoURL) {
+                    [PHAssetChangeRequest creationRequestForAssetFromVideoAtFileURL:videoURL];
+                } else {
+                    [PHAssetChangeRequest creationRequestForAssetFromImage:image];
+                }
             } completionHandler:^(BOOL success, NSError *error) {
                 dispatch_async(dispatch_get_main_queue(), ^{
                     self->_busy = NO;
@@ -813,6 +930,14 @@
 }
 
 - (void)previewResult {
+    if (_resultVideoURL) {
+        AVPlayerViewController *player = [AVPlayerViewController new];
+        player.player = [AVPlayer playerWithURL:_resultVideoURL];
+        [self.resultController presentViewController:player animated:YES completion:^{
+            [player.player play];
+        }];
+        return;
+    }
     if (!_result) return;
     UIViewController *preview = [UIViewController new];
     preview.modalPresentationStyle = UIModalPresentationFullScreen;
@@ -845,9 +970,10 @@
 }
 
 - (void)share {
-    if (!_result) return;
+    id result = _resultVideoURL ?: _result;
+    if (!result) return;
     UIActivityViewController *controller =
-        [[UIActivityViewController alloc] initWithActivityItems:@[_result] applicationActivities:nil];
+        [[UIActivityViewController alloc] initWithActivityItems:@[result] applicationActivities:nil];
     controller.popoverPresentationController.sourceView = _shareButton;
     controller.popoverPresentationController.sourceRect = _shareButton.bounds;
     [self.resultController presentViewController:controller animated:YES completion:nil];

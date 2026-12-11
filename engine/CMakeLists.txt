@@ -63,7 +63,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "iOS" AND FACEMAGIC_BUILD_APP)
         "-framework UIKit" "-framework Foundation" "-framework CoreGraphics"
         "-framework QuartzCore" "-framework Photos" "-framework PhotosUI"
         "-framework UniformTypeIdentifiers" "-framework Accelerate"
-        "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo"
+        "-framework AVFoundation" "-framework AVKit" "-framework CoreMedia" "-framework CoreVideo"
         "-framework CoreImage" "-framework ImageIO")
     add_executable(FaceMagic MACOSX_BUNDLE
         ../ios/main.mm

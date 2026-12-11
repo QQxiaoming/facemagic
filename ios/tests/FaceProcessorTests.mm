@@ -2,9 +2,63 @@
 #import <UIKit/UIKit.h>
 #import "FaceProcessor.h"
 #import "TemplateStore.h"
+#import "VideoFrameUtilities.h"
+#include <opencv2/imgproc.hpp>
+#include <stdexcept>
+
+static void releaseTestPixels(void *context, const void *) {
+    ++*static_cast<int *>(context);
+}
+
+static bool testVideoFrameUtilities() {
+    cv::Mat frame(2, 3, CV_8UC1);
+    for (int y = 0; y < frame.rows; ++y) {
+        for (int x = 0; x < frame.cols; ++x) frame.at<unsigned char>(y, x) = y * 3 + x;
+    }
+    struct Rotation {
+        CGAffineTransform transform;
+        int code;
+    };
+    Rotation rotations[] = {
+        {CGAffineTransformMake(0, 1, -1, 0, 2, 0), cv::ROTATE_90_CLOCKWISE},
+        {CGAffineTransformMake(-1, 0, 0, -1, 3, 2), cv::ROTATE_180},
+        {CGAffineTransformMake(0, -1, 1, 0, 0, 3), cv::ROTATE_90_COUNTERCLOCKWISE}
+    };
+    for (const Rotation &rotation : rotations) {
+        CGRect bounds = CGRectApplyAffineTransform(CGRectMake(0, 0, 3, 2), rotation.transform);
+        cv::Mat transform = VideoAffineMatrix(rotation.transform, CGRectGetMinX(bounds), CGRectGetMinY(bounds));
+        cv::Mat rotated, expected, inverse, restored;
+        cv::rotate(frame, expected, rotation.code);
+        cv::warpAffine(frame, rotated, transform, expected.size(), cv::INTER_LINEAR, cv::BORDER_REPLICATE);
+        cv::invertAffineTransform(transform, inverse);
+        cv::warpAffine(rotated, restored, inverse, frame.size(), cv::INTER_LINEAR, cv::BORDER_REPLICATE);
+        if (cv::norm(rotated, expected, cv::NORM_INF) != 0 ||
+            cv::norm(restored, frame, cv::NORM_INF) != 0) return false;
+    }
+
+    unsigned char pixels[64] = {};
+    int releases = 0;
+    CVPixelBufferRef buffer = nullptr;
+    if (CVPixelBufferCreateWithBytes(kCFAllocatorDefault, 4, 4, kCVPixelFormatType_32BGRA,
+                                    pixels, 16, releaseTestPixels, &releases, nullptr, &buffer) != kCVReturnSuccess) {
+        return false;
+    }
+    try {
+        ScopedCFRef<CVPixelBufferRef> owned(buffer);
+        ScopedPixelBufferLock lock(owned.get(), 0);
+        if (!lock.locked()) return false;
+        throw std::runtime_error("test cleanup");
+    } catch (const std::runtime_error &) {
+    }
+    return releases == 1;
+}
 
 int main(void) {
     @autoreleasepool {
+        if (!testVideoFrameUtilities()) {
+            NSLog(@"Video rotation or exception cleanup failed");
+            return 1;
+        }
         NSError *error = nil;
         UIImage *nullResult = [FaceProcessor swapSource:nil target:nil modelURL:nil error:&error];
         if (nullResult || ![error.localizedDescription containsString:@"请选择"]) {
@@ -17,6 +71,13 @@ int main(void) {
             progress:^(double progress) { progressCalled = YES; } error:&error];
         if (nullResult || !error || progressCalled) {
             NSLog(@"Invalid input unexpectedly reported progress: %@", error);
+            return 1;
+        }
+        error = nil;
+        NSURL *nullVideoResult = [FaceProcessor swapSource:nil videoURL:nil modelURL:nil
+            progress:nil error:&error];
+        if (nullVideoResult || ![error.localizedDescription containsString:@"源人脸照片"]) {
+            NSLog(@"Null video input was not reported: %@", error);
             return 1;
         }
 
@@ -102,6 +163,24 @@ int main(void) {
         }
         if (![FaceProcessor validateModelDirectory:modelDirectory error:&error]) {
             NSLog(@"Complete model directory was rejected: %@", error);
+            return 1;
+        }
+        NSURL *invalidVideoURL = [directory URLByAppendingPathComponent:@"invalid.mov"];
+        if (![[NSData data] writeToURL:invalidVideoURL options:NSDataWritingAtomic error:&error]) {
+            NSLog(@"Cannot create invalid video fixture: %@", error);
+            return 1;
+        }
+        UIGraphicsImageRenderer *sourceRenderer =
+            [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(8, 8)];
+        UIImage *sourceImage = [sourceRenderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+            [UIColor.redColor setFill];
+            [context fillRect:CGRectMake(0, 0, 8, 8)];
+        }];
+        error = nil;
+        NSURL *videoResult = [FaceProcessor swapSource:sourceImage videoURL:invalidVideoURL
+            modelURL:modelDirectory progress:nil error:&error];
+        if (videoResult || !error) {
+            NSLog(@"Invalid video was not reported: %@", error);
             return 1;
         }
         NSURL *modelFile = [modelDirectory URLByAppendingPathComponent:names.lastObject];

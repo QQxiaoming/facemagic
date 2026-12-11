@@ -129,13 +129,17 @@ int FaceFusion::runSwap(const cv::Mat &source_img, const cv::Mat &target_img, cv
     DO_PROGRESS(8,15);
     vector<float> source_face_embedding = m_face_embedding_net->detect(source_img, face_landmark_5of68);
 #if defined(IOS_FACEFUSION_BUILD)
+	if (m_releaseModelsAfterSwap) {
 	m_face_embedding_net.reset();
+	}
 #endif
 
     DO_PROGRESS(15,20);
     m_detect_face_net->detect(target_img, boxes);
 #if defined(IOS_FACEFUSION_BUILD)
+	if (m_releaseModelsAfterSwap) {
 	m_detect_face_net.reset();
+	}
 #endif
 	if(boxes.empty()) {
 		return -1;
@@ -179,13 +183,17 @@ int FaceFusion::runSwap(const cv::Mat &source_img, const cv::Mat &target_img, cv
 		vector<Point2f> target_landmark_5;
 		m_detect_68landmarks_net->detect(target_img, boxes[position], target_landmark_5);
 #if defined(IOS_FACEFUSION_BUILD)
+		if (m_releaseModelsAfterSwap) {
 		m_detect_68landmarks_net.reset();
+		}
 #endif
 
         DO_PROGRESS(30,80);
 		Mat swapimg = m_swap_face_net->process(target_img, source_face_embedding, target_landmark_5);
 #if defined(IOS_FACEFUSION_BUILD)
+		if (m_releaseModelsAfterSwap) {
 		m_swap_face_net.reset();
+		}
 #endif
     	DO_PROGRESS(80,100);
 		output_img = m_enhance_face_net->process(swapimg, target_landmark_5);
@@ -392,7 +400,6 @@ int FaceFusion::runSwap(const cv::Mat &target_img, cv::Mat &output_img,
 		DO_PROGRESS(80,100);
 		output_img = m_enhance_face_net->process(swapimg, target_landmark_5);
 		DO_PROGRESS(100,100);
-        cv::rectangle(output_img, cv::Point(boxes[position].xmin, boxes[position].ymin), cv::Point(boxes[position].xmax, boxes[position].ymax), cv::Scalar(0, 255, 0), 2);
 	}
 
     m_progress_start = 0;
