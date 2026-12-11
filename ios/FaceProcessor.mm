@@ -1,0 +1,67 @@
+#import "FaceProcessor.h"
+
+#include "qfacefusion_api.h"
+#include <opencv2/imgcodecs.hpp>
+
+static NSError *ProcessingError(NSString *message) {
+    return [NSError errorWithDomain:@"FaceMagic" code:1
+                           userInfo:@{NSLocalizedDescriptionKey: message}];
+}
+
+static cv::Mat DecodeImage(UIImage *image) {
+    CGSize size = CGSizeMake(image.size.width * image.scale, image.size.height * image.scale);
+    if (size.width < 1 || size.height < 1) return {};
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+    format.scale = 1;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size format:format];
+    UIImage *normalized = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        [image drawInRect:CGRectMake(0, 0, size.width, size.height)];
+    }];
+    NSData *data = UIImagePNGRepresentation(normalized);
+    if (!data) return {};
+    const auto *bytes = static_cast<const unsigned char *>(data.bytes);
+    return cv::imdecode(std::vector<unsigned char>(bytes, bytes + data.length), cv::IMREAD_COLOR);
+}
+
+@implementation FaceProcessor
+
++ (UIImage *)swapSource:(UIImage *)source target:(UIImage *)target
+               modelURL:(NSURL *)modelURL error:(NSError **)error {
+    NSArray<NSString *> *required = @[@"yoloface_8n.onnx", @"2dfan4.onnx",
+        @"arcface_w600k_r50.onnx", @"inswapper_128_fp16.onnx", @"gfpgan_1.4.onnx"];
+    for (NSString *name in required) {
+        NSString *path = [[modelURL URLByAppendingPathComponent:name] path];
+        if (![[NSFileManager defaultManager] isReadableFileAtPath:path]) {
+            if (error) *error = ProcessingError([NSString stringWithFormat:@"无法读取模型：%@", name]);
+            return nil;
+        }
+    }
+
+    try {
+        cv::Mat sourceImage = DecodeImage(source);
+        cv::Mat targetImage = DecodeImage(target);
+        if (sourceImage.empty() || targetImage.empty()) {
+            if (error) *error = ProcessingError(@"无法解码输入图片。");
+            return nil;
+        }
+        FaceFusion engine(modelURL.fileSystemRepresentation);
+        cv::Mat output;
+        if (engine.runSwap(sourceImage, targetImage, output) != 0 || output.empty()) {
+            if (error) *error = ProcessingError(@"未能完成人脸融合，请检查两张图片中是否有人脸。");
+            return nil;
+        }
+        std::vector<unsigned char> png;
+        if (!cv::imencode(".png", output, png)) {
+            if (error) *error = ProcessingError(@"无法编码结果图片。");
+            return nil;
+        }
+        UIImage *result = [UIImage imageWithData:[NSData dataWithBytes:png.data() length:png.size()]];
+        if (!result && error) *error = ProcessingError(@"无法读取结果图片。");
+        return result;
+    } catch (const std::exception &exception) {
+        NSString *detail = [NSString stringWithUTF8String:exception.what()];
+        if (error) *error = ProcessingError([NSString stringWithFormat:@"处理失败：%@", detail ?: @"未知错误"]);
+        return nil;
+    }
+}
+@end

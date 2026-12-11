@@ -53,6 +53,7 @@ jobs:
             -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
             -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO \
             -DBUILD_TESTING=OFF \
+            -DFACEMAGIC_BUILD_APP=ON \
             -DOPENCV_FRAMEWORK="$OPENCV_FRAMEWORK" \
             -DONNXRUNTIME_INCLUDE_DIR="$onnx/Headers" \
             -DONNXRUNTIME_LIBRARY="$onnx/onnxruntime"
@@ -63,4 +64,45 @@ jobs:
         with:
           name: facemagic-ios-engine
           path: engine/build-ios/Release-iphoneos/libfacemagic_engine.a
+          if-no-files-found: error
+
+      - name: Build and run simulator tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          onnx="$RUNNER_TEMP/facemagic-deps/onnx/onnxruntime.xcframework/ios-arm64_x86_64-simulator/onnxruntime.framework"
+          arch="$(uname -m)"
+          cmake -S engine -B engine/build-simulator -G Xcode \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_SYSROOT=iphonesimulator \
+            -DCMAKE_OSX_ARCHITECTURES="$arch" \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO \
+            -DBUILD_TESTING=ON \
+            -DFACEMAGIC_BUILD_APP=ON \
+            -DOPENCV_FRAMEWORK="$OPENCV_FRAMEWORK" \
+            -DONNXRUNTIME_INCLUDE_DIR="$onnx/Headers" \
+            -DONNXRUNTIME_LIBRARY="$onnx/onnxruntime"
+          cmake --build engine/build-simulator --config Release
+          device="$(xcrun simctl list devices available --json | python3 -c 'import json,sys; data=json.load(sys.stdin); print(next(d["udid"] for runtime,devices in data["devices"].items() if "iOS" in runtime for d in devices if "iPhone" in d["name"]))')"
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b
+          export SIMCTL_CHILD_DYLD_FRAMEWORK_PATH="$(dirname "$onnx")"
+          xcrun simctl spawn "$device" "$GITHUB_WORKSPACE/engine/build-simulator/Release-iphonesimulator/engine_smoke_test"
+          xcrun simctl spawn "$device" "$GITHUB_WORKSPACE/engine/build-simulator/Release-iphonesimulator/face_processor_test"
+
+      - name: Package unsigned IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          cp -R engine/build-ios/Release-iphoneos/FaceMagic.app "$RUNNER_TEMP/ipa/Payload/"
+          cd "$RUNNER_TEMP/ipa"
+          zip -qry "$RUNNER_TEMP/FaceMagic-unsigned.ipa" Payload
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: FaceMagic-unsigned
+          path: ${{ runner.temp }}/FaceMagic-unsigned.ipa
           if-no-files-found: error

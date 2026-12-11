@@ -1,3 +1,4 @@
 /engine/build/
 /engine/build-ios/
+/engine/build-simulator/
 .DS_Store

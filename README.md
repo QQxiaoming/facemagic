@@ -1,14 +1,24 @@
 # FaceMagic
 
-FaceMagic 正在开发中，目标是在 iPhone 和 iPad 上本地进行图片、视频和摄像头人脸融合。
+FaceMagic 是开发中的 iPhone 和 iPad 本地人脸融合应用。当前版本支持选择源人脸照片、目标照片和模型文件夹，融合后预览并通过系统分享界面导出图片。视频和摄像头功能尚未实现；模型推理效果和真机性能尚待验证。
 
-当前只有从 FaceswapStudio 的 QFacefusion 移植的 C++ 推理引擎基础代码。**iOS 应用、模型目录选择、视频和摄像头处理及 IPA 尚未实现**，不能用于安装或实际换脸。iOS 平台编译和真机性能尚未验证。
+图片和模型在设备本地处理，不会由应用上传。请仅处理获得授权的照片并遵守适用法律和模型许可。
 
-模型不包含在仓库中。未来的应用计划由用户从“文件”中选择模型目录；使用和分发模型前需确认各模型的许可。
+## 模型
 
-## 本地验证引擎
+模型不包含在仓库和应用中。通过应用中的“选择模型文件夹”选择包含以下文件的目录（模型文件需已下载到设备）：
 
-需要 CMake、OpenCV 和 ONNX Runtime C++ 库。以下命令使用本机已安装的依赖：
+- `yoloface_8n.onnx`
+- `2dfan4.onnx`
+- `arcface_w600k_r50.onnx`
+- `inswapper_128_fp16.onnx`
+- `gfpgan_1.4.onnx`
+
+应用每次启动后需要重新选择模型目录。请自行确认模型来源和使用许可；目录不完整或模型无法加载时应用会显示错误。
+
+## 引擎验证
+
+需要 CMake、OpenCV 和 ONNX Runtime C++ 库：
 
 ```sh
 cmake -S engine -B engine/build -DONNXRUNTIME_ROOT=/path/to/onnxruntime
@@ -16,10 +26,8 @@ cmake --build engine/build
 ctest --test-dir engine/build --output-on-failure
 ```
 
-此测试仅检查错误输入，不验证模型推理或 iOS 构建。移植的代码及其许可证位于 `engine/vendor/QFacefusion`；来源为参考项目中的 QFacefusion（提交 `a16bf1a6228d3b68f3548a2ef8c7177bdd98175b`，包含复制时本地 `onnxbase.cpp` 的未提交修改）。
+引擎错误输入测试不需要模型，也不验证模型推理。移植的代码及其许可证位于 `engine/vendor/QFacefusion`；来源为 FaceswapStudio 的 QFacefusion（提交 `a16bf1a6228d3b68f3548a2ef8c7177bdd98175b`，包含复制时本地 `onnxbase.cpp` 的未提交修改）。
 
 ## GitHub Actions
 
-`iOS engine` 工作流会在推送、拉取请求和手动触发时，尝试编译 iOS 真机 arm64 引擎，并上传 `facemagic-ios-engine` 静态库。它下载并校验 OpenCV 4.10.0 和 ONNX Runtime 1.19.2，不需要模型或 Apple 签名。
-
-此工作流只编译引擎，不会运行 iOS 测试、链接应用或生成 IPA。工作流尚未在 GitHub 上运行验证；完成 iOS 应用后还需添加应用构建、打包和真机验证。
+`iOS engine` 工作流构建 iOS 真机 arm64 应用和静态引擎，在模拟器上运行无模型的错误处理测试，并上传 `facemagic-ios-engine` 和 `FaceMagic-unsigned` 工件。IPA 未签名，不能直接安装；需要使用有效的 Apple 开发者签名和描述文件重新签名。CI 不包含模型、实际融合效果测试或真机测试。
