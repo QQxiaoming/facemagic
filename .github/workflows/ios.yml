@@ -150,9 +150,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cmake --build engine/build-simulator --config Release --target engine_smoke_test face_processor_test
+          cmake --build engine/build-simulator --config Release --target engine_smoke_test face_processor_test video_audio_pacing_test
           device="$(xcrun simctl list devices available --json | python3 -c 'import json,sys; data=json.load(sys.stdin); print(next(d["udid"] for runtime,devices in data["devices"].items() if "iOS" in runtime for d in devices if "iPhone" in d["name"]))')"
           xcrun simctl boot "$device"
           xcrun simctl bootstatus "$device" -b
           xcrun simctl spawn "$device" "$GITHUB_WORKSPACE/engine/build-simulator/Release-iphonesimulator/engine_smoke_test.app/engine_smoke_test"
           xcrun simctl spawn "$device" "$GITHUB_WORKSPACE/engine/build-simulator/Release-iphonesimulator/face_processor_test.app/face_processor_test"
+          xcrun simctl spawn "$device" "$GITHUB_WORKSPACE/engine/build-simulator/Release-iphonesimulator/video_audio_pacing_test.app/video_audio_pacing_test"
