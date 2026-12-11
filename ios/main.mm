@@ -814,6 +814,8 @@
     _progressView.hidden = NO;
     _progressLabel.hidden = NO;
     BOOL video = _targetVideoURL != nil;
+    BOOL idleTimerWasDisabled = UIApplication.sharedApplication.idleTimerDisabled;
+    if (video) UIApplication.sharedApplication.idleTimerDisabled = YES;
     _progressLabel.text = video ? @"视频处理进度：0%" : @"融合阶段进度（估算）：0%";
     _status.text = video ? @"正在本机逐帧处理视频，请稍候…" : @"正在本机处理，请稍候…";
     [self updateControls];
@@ -845,6 +847,7 @@
                 } error:&error];
             }
             dispatch_async(dispatch_get_main_queue(), ^{
+                if (video) UIApplication.sharedApplication.idleTimerDisabled = idleTimerWasDisabled;
                 self->_processingMedia = NO;
                 self->_progressView.hidden = YES;
                 self->_progressLabel.hidden = YES;

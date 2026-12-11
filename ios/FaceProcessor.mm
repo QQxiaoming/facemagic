@@ -272,6 +272,7 @@ private:
             if (error) *error = ProcessingError(@"源人脸照片中未检测到人脸。");
             return nil;
         }
+        sourceImage.release();
         if (![reader startReading]) {
             if (error) *error = ProcessingError(reader.error.localizedDescription ?: @"无法开始读取视频。");
             return nil;
