@@ -716,7 +716,7 @@
     BOOL video = _selectingVideo;
     if (video) {
         NSItemProvider *provider = selection.itemProvider;
-        NSString *typeIdentifier = UTType.movie.identifier;
+        NSString *typeIdentifier = UTTypeMovie.identifier;
         if (![provider hasItemConformingToTypeIdentifier:typeIdentifier]) {
             _status.text = @"无法读取所选视频。";
             UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, _status.text);
