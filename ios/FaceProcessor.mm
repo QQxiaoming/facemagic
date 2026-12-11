@@ -27,6 +27,21 @@ static cv::Mat DecodeImage(UIImage *image) {
 
 + (UIImage *)swapSource:(UIImage *)source target:(UIImage *)target
                modelURL:(NSURL *)modelURL error:(NSError **)error {
+    if (!source || !target) {
+        if (error) *error = ProcessingError(@"请选择源照片和目标照片。");
+        return nil;
+    }
+    if (!modelURL) {
+        if (error) *error = ProcessingError(@"请选择包含模型的文件夹。");
+        return nil;
+    }
+    BOOL isDirectory = NO;
+    if (![[NSFileManager defaultManager] fileExistsAtPath:modelURL.path isDirectory:&isDirectory] ||
+        !isDirectory) {
+        if (error) *error = ProcessingError(@"模型路径不是有效文件夹。");
+        return nil;
+    }
+
     NSArray<NSString *> *required = @[@"yoloface_8n.onnx", @"2dfan4.onnx",
         @"arcface_w600k_r50.onnx", @"inswapper_128_fp16.onnx", @"gfpgan_1.4.onnx"];
     for (NSString *name in required) {

@@ -154,7 +154,7 @@ int FaceFusion::runSwap(const cv::Mat &source_img, const cv::Mat &target_img, cv
         DO_PROGRESS(20,20);
 		output_img = target_img;
 		int position = 0;
-		if(id <= boxes.size()) position = id;
+		if(id < boxes.size()) position = id;
         for (size_t i = position; i < boxes.size(); i++) {
             DO_PROGRESS(20+i*80/boxes.size(),20+i*80/boxes.size()+10/boxes.size());
 			vector<Point2f> target_landmark_5;
@@ -169,7 +169,7 @@ int FaceFusion::runSwap(const cv::Mat &source_img, const cv::Mat &target_img, cv
 	} else if(multipleFace == 0) {
         DO_PROGRESS(20,30);
 		int position = 0; ////一张图片里可能有多个人脸，这里只考虑1个人脸的情况
-		if(id <= boxes.size()) position = id;
+		if(id < boxes.size()) position = id;
 		vector<Point2f> target_landmark_5;
 		m_detect_68landmarks_net->detect(target_img, boxes[position], target_landmark_5);
 

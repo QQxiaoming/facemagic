@@ -4,11 +4,17 @@
 
 int main(void) {
     @autoreleasepool {
+        NSError *error = nil;
+        UIImage *nullResult = [FaceProcessor swapSource:nil target:nil modelURL:nil error:&error];
+        if (nullResult || ![error.localizedDescription containsString:@"请选择"]) {
+            NSLog(@"Null input was not reported: %@", error);
+            return 1;
+        }
+
         NSFileManager *files = NSFileManager.defaultManager;
         NSURL *directory = [NSURL fileURLWithPath:
             [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString]
                                         isDirectory:YES];
-        NSError *error = nil;
         if (![files createDirectoryAtURL:directory withIntermediateDirectories:YES attributes:nil error:&error]) {
             NSLog(@"Cannot create test directory: %@", error);
             return 1;
