@@ -95,6 +95,10 @@ private:
             return this->getInstance();
         }
 
+        void reset() {
+            instance.reset();
+        }
+
     private:
         std::unique_ptr<T> instance;
         std::string path;

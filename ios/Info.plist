@@ -12,6 +12,10 @@
     <key>CFBundleShortVersionString</key><string>0.1.0</string>
     <key>CFBundleVersion</key><string>1</string>
     <key>LSRequiresIPhoneOS</key><true/>
+    <key>NSPhotoLibraryUsageDescription</key><string>FaceMagic 请求访问照片图库；即使不授权，仍可使用系统照片选择器选择输入照片。</string>
+    <key>NSPhotoLibraryAddUsageDescription</key><string>需要将融合结果保存到您的照片图库。</string>
+    <key>UIFileSharingEnabled</key><true/>
+    <key>LSSupportsOpeningDocumentsInPlace</key><true/>
     <key>UILaunchScreen</key><dict/>
     <key>UISupportedInterfaceOrientations</key>
     <array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>

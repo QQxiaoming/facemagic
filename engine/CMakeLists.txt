@@ -64,20 +64,24 @@ if(CMAKE_SYSTEM_NAME STREQUAL "iOS" AND FACEMAGIC_BUILD_APP)
         "-framework QuartzCore" "-framework Photos" "-framework PhotosUI"
         "-framework UniformTypeIdentifiers" "-framework Accelerate"
         "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo"
-        "-framework CoreImage")
+        "-framework CoreImage" "-framework ImageIO")
     add_executable(FaceMagic MACOSX_BUNDLE
         ../ios/main.mm
-        ../ios/FaceProcessor.mm)
+        ../ios/FaceProcessor.mm
+        ../ios/TemplateStore.mm
+        ../ios/Assets.xcassets)
+    set_source_files_properties(../ios/Assets.xcassets PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
     target_link_libraries(FaceMagic PRIVATE facemagic_engine ${IOS_FRAMEWORKS})
     target_compile_options(FaceMagic PRIVATE "-F${OPENCV_FRAMEWORK_DIR}" "-fobjc-arc")
     set_target_properties(FaceMagic PROPERTIES
         OBJCXX_STANDARD 17
         MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/../ios/Info.plist"
+        XCODE_ATTRIBUTE_ASSETCATALOG_COMPILER_APPICON_NAME "AppIcon"
         XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "com.facemagic.app"
         XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2")
     if(BUILD_TESTING)
         target_link_libraries(engine_smoke_test PRIVATE ${IOS_FRAMEWORKS})
-        add_executable(face_processor_test ../ios/tests/FaceProcessorTests.mm ../ios/FaceProcessor.mm)
+        add_executable(face_processor_test ../ios/tests/FaceProcessorTests.mm ../ios/FaceProcessor.mm ../ios/TemplateStore.mm)
         target_include_directories(face_processor_test PRIVATE ../ios)
         target_compile_options(face_processor_test PRIVATE "-F${OPENCV_FRAMEWORK_DIR}" "-fobjc-arc")
         target_link_libraries(face_processor_test PRIVATE facemagic_engine ${IOS_FRAMEWORKS})

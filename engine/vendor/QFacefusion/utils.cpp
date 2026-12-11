@@ -116,24 +116,26 @@ Mat paste_back(Mat temp_vision_frame, Mat crop_vision_frame, Mat crop_mask, Mat 
     Mat inverse_vision_frame;
     warpAffine(crop_vision_frame, inverse_vision_frame, inverse_matrix, temp_size, cv::INTER_LINEAR, cv::BORDER_REPLICATE);
 
-    vector<Mat> inverse_vision_frame_bgrs(3);
-    split(inverse_vision_frame, inverse_vision_frame_bgrs);
-    vector<Mat> temp_vision_frame_bgrs(3);
-    split(temp_vision_frame, temp_vision_frame_bgrs);
-    for (int c = 0; c < 3; c++)
+    Mat paste_vision_frame(temp_size, CV_8UC3);
+    // Limit temporary floating-point channels to a strip instead of the full photo.
+    for (int top = 0; top < temp_size.height; top += 32)
     {
-        inverse_vision_frame_bgrs[c].convertTo(inverse_vision_frame_bgrs[c], CV_32FC1);   ////注意数据类型转换，不然在下面的矩阵点乘运算时会报错的
-        temp_vision_frame_bgrs[c].convertTo(temp_vision_frame_bgrs[c], CV_32FC1);         ////注意数据类型转换，不然在下面的矩阵点乘运算时会报错的
+        int bottom = min(top + 32, temp_size.height);
+        Mat mask = inverse_mask.rowRange(top, bottom);
+        vector<Mat> inverse_channels, temp_channels, channel_mats(3);
+        split(inverse_vision_frame.rowRange(top, bottom), inverse_channels);
+        split(temp_vision_frame.rowRange(top, bottom), temp_channels);
+        for (int c = 0; c < 3; c++)
+        {
+            inverse_channels[c].convertTo(inverse_channels[c], CV_32FC1);
+            temp_channels[c].convertTo(temp_channels[c], CV_32FC1);
+            channel_mats[c] = mask.mul(inverse_channels[c]) + temp_channels[c].mul(1 - mask);
+        }
+        Mat merged;
+        merge(channel_mats, merged);
+        Mat output_strip = paste_vision_frame.rowRange(top, bottom);
+        merged.convertTo(output_strip, CV_8UC3);
     }
-    vector<Mat> channel_mats(3);
-    
-    channel_mats[0] = inverse_mask.mul(inverse_vision_frame_bgrs[0]) + temp_vision_frame_bgrs[0].mul(1 - inverse_mask);
-    channel_mats[1] = inverse_mask.mul(inverse_vision_frame_bgrs[1]) + temp_vision_frame_bgrs[1].mul(1 - inverse_mask);
-    channel_mats[2] = inverse_mask.mul(inverse_vision_frame_bgrs[2]) + temp_vision_frame_bgrs[2].mul(1 - inverse_mask);
-    
-    cv::Mat paste_vision_frame;
-    merge(channel_mats, paste_vision_frame);
-    paste_vision_frame.convertTo(paste_vision_frame, CV_8UC3);
     return paste_vision_frame;
 }
 
