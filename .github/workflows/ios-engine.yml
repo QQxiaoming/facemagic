@@ -11,7 +11,7 @@ permissions:
 jobs:
   build-engine:
     name: Build iOS device engine
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
 
@@ -88,8 +88,8 @@ jobs:
           xcrun simctl boot "$device"
           xcrun simctl bootstatus "$device" -b
           export SIMCTL_CHILD_DYLD_FRAMEWORK_PATH="$(dirname "$onnx")"
-          xcrun simctl spawn "$device" "$GITHUB_WORKSPACE/engine/build-simulator/Release-iphonesimulator/engine_smoke_test"
-          xcrun simctl spawn "$device" "$GITHUB_WORKSPACE/engine/build-simulator/Release-iphonesimulator/face_processor_test"
+          xcrun simctl spawn "$device" "$GITHUB_WORKSPACE/engine/build-simulator/Release-iphonesimulator/engine_smoke_test.app/engine_smoke_test"
+          xcrun simctl spawn "$device" "$GITHUB_WORKSPACE/engine/build-simulator/Release-iphonesimulator/face_processor_test.app/face_processor_test"
 
       - name: Package unsigned IPA
         shell: bash
