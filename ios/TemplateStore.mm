@@ -22,7 +22,7 @@
     for (NSURL *url in contents) {
         id isFile = nil;
         if (![url getResourceValue:&isFile forKey:NSURLIsRegularFileKey error:error]) return nil;
-        if (!isFile.boolValue) continue;
+        if (![isFile boolValue]) continue;
         NSString *extension = url.pathExtension.lowercaseString;
         if (extension.length == 0) continue;
         UTType *type = [UTType typeWithFilenameExtension:extension];
