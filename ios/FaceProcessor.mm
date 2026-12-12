@@ -600,6 +600,7 @@ static NSError *WriteVideoFrames(AVAsset *asset, AVAssetTrack *audioTrack, const
             if (error) *error = ProcessingError(@"源人脸照片中未检测到人脸。");
             return nil;
         }
+        engine->releaseSourceEncoder();
         sourceImage.release();
 
         stage = @"读取视频画面";

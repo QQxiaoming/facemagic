@@ -18,6 +18,9 @@ public:
     ~FaceFusion();
     int setSource(const cv::Mat &source_img, uint32_t id = 0);
     void clearSource(void);
+    void releaseSourceEncoder() {
+        m_face_embedding_net.reset();
+    }
     void setReleaseModelsAfterSwap(bool release) {
         m_releaseModelsAfterSwap = release;
     }
