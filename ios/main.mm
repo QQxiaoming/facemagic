@@ -42,6 +42,7 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
 - (void)setPhoto:(UIImage *)photo;
 - (void)setVideoURL:(NSURL *)url;
 - (void)setVideoPreviewActive:(BOOL)active;
+- (void)setExpandedLayout:(BOOL)expanded;
 @end
 
 @implementation PhotoCard {
@@ -55,6 +56,7 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     AVPlayerLooper *_videoLooper;
     AVPlayerLayer *_videoLayer;
     GlassPanel *_panel;
+    NSLayoutConstraint *_previewHeight;
 }
 
 - (instancetype)initWithTitle:(NSString *)title detail:(NSString *)detail symbol:(NSString *)symbol {
@@ -93,7 +95,8 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     _preview.layer.cornerRadius = 14;
     _preview.layer.cornerCurve = kCACornerCurveContinuous;
     _preview.clipsToBounds = YES;
-    [_preview.heightAnchor constraintEqualToConstant:180].active = YES;
+    _previewHeight = [_preview.heightAnchor constraintEqualToConstant:180];
+    _previewHeight.active = YES;
     [stack addArrangedSubview:_preview];
 
     _photoView = [UIImageView new];
@@ -175,6 +178,10 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
 - (void)setVideoPreviewActive:(BOOL)active {
     _videoPreviewActive = active;
     [self updateVideoPreview];
+}
+
+- (void)setExpandedLayout:(BOOL)expanded {
+    _previewHeight.constant = expanded ? 260 : 180;
 }
 
 - (void)updateVideoPreview {
@@ -357,8 +364,22 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
 }
 @end
 
+@interface ResultViewController : UIViewController
+@property (nonatomic, copy) void (^layoutChanged)(CGFloat width, UITraitCollection *traits);
+@end
+
+@implementation ResultViewController
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    if (self.view.window && self.layoutChanged) {
+        self.layoutChanged(self.view.safeAreaLayoutGuide.layoutFrame.size.width, self.traitCollection);
+    }
+}
+@end
+
 @interface MainViewController : UIViewController <PHPickerViewControllerDelegate>
-@property (nonatomic, strong) UIViewController *resultController;
+@property (nonatomic, strong) ResultViewController *resultController;
+- (void)updateLayoutForWidth:(CGFloat)width traits:(UITraitCollection *)traits;
 @end
 
 @implementation MainViewController {
@@ -377,7 +398,14 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     PhotoCard *_targetCard;
     UIScrollView *_inputScrollView;
     UIStackView *_photoStack;
+    UIStackView *_workspace;
     UIStackView *_resultSection;
+    NSLayoutConstraint *_inputMaxWidth;
+    NSLayoutConstraint *_resultMaxWidth;
+    NSLayoutConstraint *_mediaColumnWidth;
+    NSLayoutConstraint *_resultPreviewWidth;
+    NSLayoutConstraint *_resultHeight;
+    BOOL _expandedLayout;
     GlassPanel *_modelPanel;
     UILabel *_emptyResultLabel;
     UIImageView *_resultView;
@@ -449,13 +477,39 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
         [stack.centerXAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.centerXAnchor],
         [scroll.contentLayoutGuide.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor],
         [stack.widthAnchor constraintLessThanOrEqualToAnchor:scroll.frameLayoutGuide.widthAnchor constant:-40],
-        [stack.widthAnchor constraintLessThanOrEqualToConstant:640],
         preferredWidth
     ]];
+    _inputMaxWidth = [stack.widthAnchor constraintLessThanOrEqualToConstant:640];
+    _inputMaxWidth.active = YES;
 
     UILabel *intro = [self label:@"选择源人脸照片和目标照片或视频，创建人脸融合效果。"
         style:UIFontTextStyleSubheadline color:UIColor.secondaryLabelColor];
     [stack addArrangedSubview:intro];
+
+    _workspace = [UIStackView new];
+    _workspace.axis = UILayoutConstraintAxisVertical;
+    _workspace.spacing = 20;
+    [stack addArrangedSubview:_workspace];
+    UIStackView *mediaColumn = [UIStackView new];
+    mediaColumn.axis = UILayoutConstraintAxisVertical;
+    mediaColumn.spacing = 12;
+    [_workspace addArrangedSubview:mediaColumn];
+    _mediaColumnWidth = [mediaColumn.widthAnchor constraintEqualToAnchor:_workspace.widthAnchor multiplier:0.60];
+    GlassPanel *controlsPanel = [GlassPanel new];
+    UIStackView *controls = [UIStackView new];
+    controls.axis = UILayoutConstraintAxisVertical;
+    controls.spacing = 12;
+    controls.translatesAutoresizingMaskIntoConstraints = NO;
+    [controlsPanel.contentView addSubview:controls];
+    [NSLayoutConstraint activateConstraints:@[
+        [controls.topAnchor constraintEqualToAnchor:controlsPanel.contentView.topAnchor constant:18],
+        [controls.bottomAnchor constraintEqualToAnchor:controlsPanel.contentView.bottomAnchor constant:-18],
+        [controls.leadingAnchor constraintEqualToAnchor:controlsPanel.contentView.leadingAnchor constant:18],
+        [controls.trailingAnchor constraintEqualToAnchor:controlsPanel.contentView.trailingAnchor constant:-18]
+    ]];
+    [_workspace addArrangedSubview:controlsPanel];
+    [mediaColumn addArrangedSubview:[self label:@"媒体工作区" style:UIFontTextStyleHeadline color:UIColor.labelColor]];
+    [controls addArrangedSubview:[self label:@"融合控制台" style:UIFontTextStyleHeadline color:UIColor.labelColor]];
 
     _photoStack = [UIStackView new];
     _photoStack.spacing = 12;
@@ -466,10 +520,10 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     [_targetCard addTarget:self action:@selector(selectTarget) forControlEvents:UIControlEventTouchUpInside];
     [_photoStack addArrangedSubview:_sourceCard];
     [_photoStack addArrangedSubview:_targetCard];
-    [stack addArrangedSubview:_photoStack];
+    [mediaColumn addArrangedSubview:_photoStack];
     _templateStatus = [self label:@"" style:UIFontTextStyleFootnote color:UIColor.secondaryLabelColor];
     _templateStatus.hidden = YES;
-    [stack addArrangedSubview:_templateStatus];
+    [mediaColumn addArrangedSubview:_templateStatus];
 
     _modelPanel = [GlassPanel new];
     _modelPanel.hidden = YES;
@@ -478,13 +532,16 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     modelStack.spacing = 8;
     modelStack.translatesAutoresizingMaskIntoConstraints = NO;
     [_modelPanel.contentView addSubview:modelStack];
+    NSLayoutConstraint *modelBottom = [modelStack.bottomAnchor
+        constraintEqualToAnchor:_modelPanel.contentView.bottomAnchor constant:-16];
+    modelBottom.priority = UILayoutPriorityRequired - 1;
     [NSLayoutConstraint activateConstraints:@[
         [modelStack.topAnchor constraintEqualToAnchor:_modelPanel.contentView.topAnchor constant:16],
-        [modelStack.bottomAnchor constraintEqualToAnchor:_modelPanel.contentView.bottomAnchor constant:-16],
+        modelBottom,
         [modelStack.leadingAnchor constraintEqualToAnchor:_modelPanel.contentView.leadingAnchor constant:16],
         [modelStack.trailingAnchor constraintEqualToAnchor:_modelPanel.contentView.trailingAnchor constant:-16]
     ]];
-    [stack addArrangedSubview:_modelPanel];
+    [controls addArrangedSubview:_modelPanel];
     UILabel *modelHeading = [self label:@"本地模型" style:UIFontTextStyleHeadline color:UIColor.labelColor];
     [modelStack addArrangedSubview:modelHeading];
     NSString *deviceName = UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad ? @"iPad" : @"iPhone";
@@ -505,7 +562,7 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     [_modelButton addTarget:self action:@selector(refreshModels) forControlEvents:UIControlEventTouchUpInside];
     [modelStack addArrangedSubview:_modelButton];
 
-    [stack addArrangedSubview:[self label:@"推理设备" style:UIFontTextStyleHeadline color:UIColor.labelColor]];
+    [controls addArrangedSubview:[self label:@"推理设备" style:UIFontTextStyleHeadline color:UIColor.labelColor]];
     _computeModeControl = [[UISegmentedControl alloc] initWithItems:@[@"CPU", @"ALL", @"CPU + GPU"]];
     NSInteger savedMode = [NSUserDefaults.standardUserDefaults integerForKey:FaceComputeModeDefaultsKey];
     if (savedMode < FaceComputeModeCPU || savedMode > FaceComputeModeCPUAndGPU) {
@@ -516,8 +573,8 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     _computeModeControl.accessibilityLabel = @"推理设备";
     [_computeModeControl addTarget:self action:@selector(computeModeChanged)
                  forControlEvents:UIControlEventValueChanged];
-    [stack addArrangedSubview:_computeModeControl];
-    [stack addArrangedSubview:[self label:@"ALL 由系统选择 CPU、GPU 或神经网络引擎；CPU + GPU 不使用神经网络引擎。部分模型可能回退到 CPU。"
+    [controls addArrangedSubview:_computeModeControl];
+    [controls addArrangedSubview:[self label:@"ALL 由系统选择 CPU、GPU 或神经网络引擎；CPU + GPU 不使用神经网络引擎。部分模型可能回退到 CPU。"
         style:UIFontTextStyleFootnote color:UIColor.secondaryLabelColor]];
 
     _processButton = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -529,7 +586,7 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     processConfiguration.contentInsets = NSDirectionalEdgeInsetsMake(14, 16, 14, 16);
     _processButton.configuration = processConfiguration;
     [_processButton addTarget:self action:@selector(process) forControlEvents:UIControlEventTouchUpInside];
-    [stack addArrangedSubview:_processButton];
+    [controls addArrangedSubview:_processButton];
 
     UIStackView *statusRow = [UIStackView new];
     statusRow.axis = UILayoutConstraintAxisHorizontal;
@@ -541,13 +598,13 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
         style:UIFontTextStyleFootnote color:UIColor.secondaryLabelColor];
     [statusRow addArrangedSubview:_activity];
     [statusRow addArrangedSubview:_status];
-    [stack addArrangedSubview:statusRow];
+    [controls addArrangedSubview:statusRow];
     _progressView = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
     _progressView.hidden = YES;
-    [stack addArrangedSubview:_progressView];
+    [controls addArrangedSubview:_progressView];
     _progressLabel = [self label:@"" style:UIFontTextStyleFootnote color:UIColor.secondaryLabelColor];
     _progressLabel.hidden = YES;
-    [stack addArrangedSubview:_progressLabel];
+    [controls addArrangedSubview:_progressLabel];
     _videoPreviewPanel = [GlassPanel new];
     _videoPreviewPanel.hidden = YES;
     UIStackView *videoPreviewStack = [UIStackView new];
@@ -592,8 +649,8 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     [_cancelProcessingButton addTarget:self action:@selector(cancelVideoProcessing)
                       forControlEvents:UIControlEventTouchUpInside];
     [videoPreviewStack addArrangedSubview:_cancelProcessingButton];
-    [stack addArrangedSubview:_videoPreviewPanel];
-    [stack setCustomSpacing:8 afterView:_processButton];
+    [controls addArrangedSubview:_videoPreviewPanel];
+    [controls setCustomSpacing:8 afterView:_processButton];
 
     UIScrollView *resultScroll = [UIScrollView new];
     resultScroll.translatesAutoresizingMaskIntoConstraints = NO;
@@ -617,16 +674,26 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
         [resultStack.centerXAnchor constraintEqualToAnchor:resultScroll.frameLayoutGuide.centerXAnchor],
         [resultScroll.contentLayoutGuide.widthAnchor constraintEqualToAnchor:resultScroll.frameLayoutGuide.widthAnchor],
         [resultStack.widthAnchor constraintLessThanOrEqualToAnchor:resultScroll.frameLayoutGuide.widthAnchor constant:-40],
-        [resultStack.widthAnchor constraintLessThanOrEqualToConstant:640],
         resultWidth
     ]];
+    _resultMaxWidth = [resultStack.widthAnchor constraintLessThanOrEqualToConstant:640];
+    _resultMaxWidth.active = YES;
     _emptyResultLabel = [self label:@"暂无融合结果，请在输入页面选择源人脸照片和目标媒体后开始处理。"
         style:UIFontTextStyleBody color:UIColor.secondaryLabelColor];
     [resultStack addArrangedSubview:_emptyResultLabel];
     _resultSection = [UIStackView new];
     _resultSection.axis = UILayoutConstraintAxisVertical;
-    _resultSection.spacing = 12;
-    [_resultSection addArrangedSubview:[self label:@"融合结果" style:UIFontTextStyleHeadline color:UIColor.labelColor]];
+    _resultSection.spacing = 20;
+    UIStackView *resultPreview = [UIStackView new];
+    resultPreview.axis = UILayoutConstraintAxisVertical;
+    resultPreview.spacing = 12;
+    [resultPreview addArrangedSubview:[self label:@"融合结果" style:UIFontTextStyleHeadline color:UIColor.labelColor]];
+    [_resultSection addArrangedSubview:resultPreview];
+    _resultPreviewWidth = [resultPreview.widthAnchor constraintEqualToAnchor:_resultSection.widthAnchor multiplier:0.65];
+    UIStackView *resultActions = [UIStackView new];
+    resultActions.axis = UILayoutConstraintAxisVertical;
+    resultActions.spacing = 12;
+    [_resultSection addArrangedSubview:resultActions];
     GlassPanel *resultPanel = [GlassPanel new];
     _resultView = [UIImageView new];
     _resultView.contentMode = UIViewContentModeScaleAspectFit;
@@ -642,10 +709,10 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
         [_resultView.leadingAnchor constraintEqualToAnchor:resultPanel.contentView.leadingAnchor constant:8],
         [_resultView.trailingAnchor constraintEqualToAnchor:resultPanel.contentView.trailingAnchor constant:-8]
     ]];
-    NSLayoutConstraint *resultHeight = [resultPanel.heightAnchor constraintEqualToConstant:260];
-    resultHeight.priority = UILayoutPriorityDefaultHigh;
-    resultHeight.active = YES;
-    [_resultSection addArrangedSubview:resultPanel];
+    _resultHeight = [resultPanel.heightAnchor constraintEqualToConstant:260];
+    _resultHeight.priority = UILayoutPriorityDefaultHigh;
+    _resultHeight.active = YES;
+    [resultPreview addArrangedSubview:resultPanel];
     _previewButton = [UIButton buttonWithType:UIButtonTypeSystem];
     UIButtonConfiguration *previewConfiguration = [UIButtonConfiguration grayButtonConfiguration];
     previewConfiguration.title = @"全屏预览";
@@ -655,7 +722,7 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     previewConfiguration.contentInsets = NSDirectionalEdgeInsetsMake(12, 16, 12, 16);
     _previewButton.configuration = previewConfiguration;
     [_previewButton addTarget:self action:@selector(previewResult) forControlEvents:UIControlEventTouchUpInside];
-    [_resultSection addArrangedSubview:_previewButton];
+    [resultActions addArrangedSubview:_previewButton];
     _shareButton = [UIButton buttonWithType:UIButtonTypeSystem];
     UIButtonConfiguration *shareConfiguration = [UIButtonConfiguration tintedButtonConfiguration];
     shareConfiguration.title = @"分享结果";
@@ -665,7 +732,7 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     shareConfiguration.contentInsets = NSDirectionalEdgeInsetsMake(12, 16, 12, 16);
     _shareButton.configuration = shareConfiguration;
     [_shareButton addTarget:self action:@selector(share) forControlEvents:UIControlEventTouchUpInside];
-    [_resultSection addArrangedSubview:_shareButton];
+    [resultActions addArrangedSubview:_shareButton];
     _saveButton = [UIButton buttonWithType:UIButtonTypeSystem];
     UIButtonConfiguration *saveConfiguration = [UIButtonConfiguration tintedButtonConfiguration];
     saveConfiguration.title = @"保存到相册";
@@ -675,9 +742,13 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     saveConfiguration.contentInsets = NSDirectionalEdgeInsetsMake(12, 16, 12, 16);
     _saveButton.configuration = saveConfiguration;
     [_saveButton addTarget:self action:@selector(saveToPhotos) forControlEvents:UIControlEventTouchUpInside];
-    [_resultSection addArrangedSubview:_saveButton];
+    [resultActions addArrangedSubview:_saveButton];
     [resultStack addArrangedSubview:_resultSection];
 
+    __weak MainViewController *weakSelf = self;
+    self.resultController.layoutChanged = ^(CGFloat width, UITraitCollection *traits) {
+        [weakSelf updateLayoutForWidth:width traits:traits];
+    };
     [self updatePhotoLayout];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(applicationDidBecomeActive:)
                                                  name:UIApplicationDidBecomeActiveNotification object:nil];
@@ -706,12 +777,14 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
 
 - (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
     [super traitCollectionDidChange:previousTraitCollection];
+    if (!self.isViewLoaded) return;
     [self updatePhotoLayout];
     [self updateBackground];
 }
 
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
+    [self updatePhotoLayout];
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     _backgroundGradient.frame = self.view.bounds;
@@ -733,8 +806,30 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
 }
 
 - (void)updatePhotoLayout {
-    _photoStack.axis = UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory)
+    [self updateLayoutForWidth:self.view.safeAreaLayoutGuide.layoutFrame.size.width traits:self.traitCollection];
+}
+
+- (void)updateLayoutForWidth:(CGFloat)width traits:(UITraitCollection *)traits {
+    BOOL accessibility = UIContentSizeCategoryIsAccessibilityCategory(traits.preferredContentSizeCategory);
+    BOOL expanded = UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad &&
+        width >= 850 && !accessibility;
+    UILayoutConstraintAxis photoAxis = accessibility
         ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
+    if (_photoStack.axis != photoAxis) _photoStack.axis = photoAxis;
+    if (_expandedLayout == expanded) return;
+    _expandedLayout = expanded;
+    _mediaColumnWidth.active = expanded;
+    _resultPreviewWidth.active = expanded;
+    _workspace.axis = expanded ? UILayoutConstraintAxisHorizontal : UILayoutConstraintAxisVertical;
+    _workspace.alignment = expanded ? UIStackViewAlignmentTop : UIStackViewAlignmentFill;
+    _resultSection.axis = expanded ? UILayoutConstraintAxisHorizontal : UILayoutConstraintAxisVertical;
+    _resultSection.alignment = expanded ? UIStackViewAlignmentTop : UIStackViewAlignmentFill;
+    _inputMaxWidth.constant = expanded ? 1280 : 640;
+    _resultMaxWidth.constant = expanded ? 1280 : 640;
+    _resultHeight.constant = expanded ? 420 : 260;
+    [_sourceCard setExpandedLayout:expanded];
+    [_targetCard setExpandedLayout:expanded];
+    self.navigationItem.largeTitleDisplayMode = expanded ? UINavigationItemLargeTitleDisplayModeNever : UINavigationItemLargeTitleDisplayModeAutomatic;
 }
 
 - (void)dealloc {
@@ -1259,7 +1354,7 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     }
     self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
     MainViewController *input = [MainViewController new];
-    input.resultController = [UIViewController new];
+    input.resultController = [ResultViewController new];
     input.resultController.title = @"融合结果";
     UINavigationController *inputNavigation = [[UINavigationController alloc] initWithRootViewController:input];
     UINavigationController *resultNavigation = [[UINavigationController alloc] initWithRootViewController:input.resultController];
