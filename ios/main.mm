@@ -53,6 +53,10 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
         _imageView = [UIImageView new];
         _imageView.contentMode = UIViewContentModeScaleAspectFill;
         _imageView.clipsToBounds = YES;
+        [_imageView setContentCompressionResistancePriority:UILayoutPriorityDefaultLow
+                                                    forAxis:UILayoutConstraintAxisVertical];
+        [_imageView setContentCompressionResistancePriority:UILayoutPriorityDefaultLow
+                                                    forAxis:UILayoutConstraintAxisHorizontal];
         _imageView.translatesAutoresizingMaskIntoConstraints = NO;
         [self addSubview:_imageView];
         UIVisualEffectView *blur = [[UIVisualEffectView alloc]
