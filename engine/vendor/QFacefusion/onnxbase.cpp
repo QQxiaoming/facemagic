@@ -39,7 +39,8 @@ OnnxBase::OnnxBase(std::string model_path, LoggerCallback logger, void* user_dat
     }
     if (compute_units) {
         std::unordered_map<std::string, std::string> options{
-            {"MLComputeUnits", compute_units}
+            {"MLComputeUnits", compute_units},
+            {"ModelFormat", "MLProgram"}
         };
         sessionOptions.AppendExecutionProvider("CoreML", options);
     }
