@@ -8,6 +8,8 @@
 #import "FaceProcessor.h"
 #import "TemplateStore.h"
 
+static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
+
 @interface GlassPanel : UIVisualEffectView
 @end
 
@@ -332,6 +334,7 @@
     UIButton *_previewButton;
     UIButton *_shareButton;
     UIButton *_saveButton;
+    UISegmentedControl *_computeModeControl;
 }
 
 - (UILabel *)label:(NSString *)text style:(UIFontTextStyle)style color:(UIColor *)color {
@@ -431,6 +434,21 @@
     _modelButton.accessibilityHint = @"检查本地模型文件夹中的模型是否齐全。";
     [_modelButton addTarget:self action:@selector(refreshModels) forControlEvents:UIControlEventTouchUpInside];
     [modelStack addArrangedSubview:_modelButton];
+
+    [stack addArrangedSubview:[self label:@"推理设备" style:UIFontTextStyleHeadline color:UIColor.labelColor]];
+    _computeModeControl = [[UISegmentedControl alloc] initWithItems:@[@"CPU", @"ALL", @"CPU + GPU"]];
+    NSInteger savedMode = [NSUserDefaults.standardUserDefaults integerForKey:FaceComputeModeDefaultsKey];
+    if (savedMode < FaceComputeModeCPU || savedMode > FaceComputeModeCPUAndGPU) {
+        NSLog(@"无效的推理设备设置：%ld，使用 CPU。", (long)savedMode);
+        savedMode = FaceComputeModeCPU;
+    }
+    _computeModeControl.selectedSegmentIndex = savedMode;
+    _computeModeControl.accessibilityLabel = @"推理设备";
+    [_computeModeControl addTarget:self action:@selector(computeModeChanged)
+                 forControlEvents:UIControlEventValueChanged];
+    [stack addArrangedSubview:_computeModeControl];
+    [stack addArrangedSubview:[self label:@"ALL 由系统选择 CPU、GPU 或神经网络引擎；CPU + GPU 不使用神经网络引擎。部分模型可能回退到 CPU。"
+        style:UIFontTextStyleFootnote color:UIColor.secondaryLabelColor]];
 
     _processButton = [UIButton buttonWithType:UIButtonTypeSystem];
     UIButtonConfiguration *processConfiguration = [UIButtonConfiguration filledButtonConfiguration];
@@ -592,6 +610,7 @@
     _sourceCard.enabled = !_busy;
     _targetCard.enabled = !_busy;
     _modelButton.enabled = !_busy;
+    _computeModeControl.enabled = !_busy;
     BOOL hasResult = _result || _resultVideoURL;
     _processButton.enabled = !_busy && _source && (_target || _targetVideoURL) && _modelsReady;
     _previewButton.enabled = !_busy && hasResult;
@@ -606,6 +625,11 @@
     } else {
         [_activity stopAnimating];
     }
+}
+
+- (void)computeModeChanged {
+    [NSUserDefaults.standardUserDefaults setInteger:_computeModeControl.selectedSegmentIndex
+                                             forKey:FaceComputeModeDefaultsKey];
 }
 
 - (void)selectSource {
@@ -827,6 +851,7 @@
     UIImage *target = _target;
     NSURL *targetVideoURL = _targetVideoURL;
     NSURL *url = _modelURL;
+    FaceComputeMode computeMode = (FaceComputeMode)_computeModeControl.selectedSegmentIndex;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         @autoreleasepool {
             NSError *error = nil;
@@ -843,9 +868,10 @@
             NSURL *resultVideoURL = nil;
             if (video) {
                 resultVideoURL = [FaceProcessor swapSource:source videoURL:targetVideoURL modelURL:url
-                    progress:reportProgress error:&error];
+                    computeMode:computeMode progress:reportProgress error:&error];
             } else {
                 result = [FaceProcessor swapSource:source target:target modelURL:url
+                computeMode:computeMode
                 progress:^(double progress) {
                     reportProgress(progress);
                 } error:&error];

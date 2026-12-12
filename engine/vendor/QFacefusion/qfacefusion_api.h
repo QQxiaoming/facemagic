@@ -13,7 +13,8 @@
 
 class FaceFusion {
 public:
-    FaceFusion(const std::string &model_path, OnnxBase::LoggerCallback logger = nullptr, void* user_data = nullptr);
+    FaceFusion(const std::string &model_path, OnnxBase::LoggerCallback logger = nullptr, void* user_data = nullptr,
+               OnnxBase::ComputeMode compute_mode = OnnxBase::ComputeMode::CPU);
     ~FaceFusion();
     int setSource(const cv::Mat &source_img, uint32_t id = 0);
     void clearSource(void);
@@ -77,16 +78,18 @@ private:
     class Lazy {
     public:
         Lazy(std::string path, OnnxBase::LoggerCallback logger = nullptr, 
-            void* user_data = nullptr, OnnxBase::ProgressCallback callback = nullptr) : instance(nullptr) {
+            void* user_data = nullptr, OnnxBase::ProgressCallback callback = nullptr,
+            OnnxBase::ComputeMode compute_mode = OnnxBase::ComputeMode::CPU) : instance(nullptr) {
             this->path = path;
             this->logger = logger;
             this->m_UserData = user_data;
             this->m_pcb = callback;
+            this->compute_mode = compute_mode;
         }
 
         T* getInstance(void) {
             if (!instance) {
-                instance = std::make_unique<T>(this->path,this->logger, this->m_UserData);
+                instance = std::make_unique<T>(this->path, this->logger, this->m_UserData, this->compute_mode);
                 if (this->m_pcb) {
                     instance->setProgressCallback(this->m_pcb, nullptr);
                 }
@@ -108,6 +111,7 @@ private:
         OnnxBase::LoggerCallback logger;
         void* m_UserData = nullptr;
         OnnxBase::ProgressCallback m_pcb = nullptr;
+        OnnxBase::ComputeMode compute_mode;
     };
     
     uint32_t m_progress_start = 0;

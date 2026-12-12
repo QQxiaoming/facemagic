@@ -5,8 +5,8 @@ using namespace std;
 using namespace Ort;
 using namespace FaceFusionUtils;
 
-StyleganexAge::StyleganexAge(std::string modelpath, LoggerCallback logger, void* user_data) 
-    : OnnxBase(modelpath, logger, user_data) 
+StyleganexAge::StyleganexAge(std::string modelpath, LoggerCallback logger, void* user_data, ComputeMode compute_mode)
+    : OnnxBase(modelpath, logger, user_data, compute_mode)
 {
     ////在这里就直接定义了，没有像python程序里的那样normed_template = TEMPLATES.get(template) * crop_size
 	// 0.37691676, 0.46864664

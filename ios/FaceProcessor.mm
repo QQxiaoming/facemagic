@@ -18,6 +18,15 @@ static NSError *ProcessingError(NSString *message) {
                            userInfo:@{NSLocalizedDescriptionKey: message}];
 }
 
+static OnnxBase::ComputeMode EngineComputeMode(FaceComputeMode mode) {
+    switch (mode) {
+        case FaceComputeModeCPU: return OnnxBase::ComputeMode::CPU;
+        case FaceComputeModeAll: return OnnxBase::ComputeMode::All;
+        case FaceComputeModeCPUAndGPU: return OnnxBase::ComputeMode::CPUAndGPU;
+    }
+    throw std::invalid_argument("Invalid compute mode");
+}
+
 static NSError *VideoProcessingError(NSError *underlying, NSString *stage) {
     if (!underlying) underlying = ProcessingError(@"未知媒体处理错误。");
     NSMutableArray<NSString *> *details = [NSMutableArray array];
@@ -453,6 +462,13 @@ static NSError *WriteVideoFrames(AVAsset *asset, AVAssetTrack *audioTrack, const
 
 + (UIImage *)swapSource:(UIImage *)source target:(UIImage *)target
                modelURL:(NSURL *)modelURL progress:(void (^)(double))progress error:(NSError **)error {
+    return [self swapSource:source target:target modelURL:modelURL
+                computeMode:FaceComputeModeCPU progress:progress error:error];
+}
+
++ (UIImage *)swapSource:(UIImage *)source target:(UIImage *)target
+               modelURL:(NSURL *)modelURL computeMode:(FaceComputeMode)computeMode
+               progress:(void (^)(double))progress error:(NSError **)error {
     if (!source || !target) {
         if (error) *error = ProcessingError(@"请选择源照片和目标照片。");
         return nil;
@@ -466,7 +482,7 @@ static NSError *WriteVideoFrames(AVAsset *asset, AVAssetTrack *audioTrack, const
             if (error) *error = ProcessingError(@"无法解码输入图片。");
             return nil;
         }
-        FaceFusion engine(modelURL.fileSystemRepresentation);
+        FaceFusion engine(modelURL.fileSystemRepresentation, nullptr, nullptr, EngineComputeMode(computeMode));
         cv::Mat output;
         std::function<void(uint64_t)> report;
         if (progress) {
@@ -496,6 +512,12 @@ static NSError *WriteVideoFrames(AVAsset *asset, AVAssetTrack *audioTrack, const
 
 + (NSURL *)swapSource:(UIImage *)source videoURL:(NSURL *)videoURL modelURL:(NSURL *)modelURL
              progress:(void (^)(double))progress error:(NSError **)error {
+    return [self swapSource:source videoURL:videoURL modelURL:modelURL
+                computeMode:FaceComputeModeCPU progress:progress error:error];
+}
+
++ (NSURL *)swapSource:(UIImage *)source videoURL:(NSURL *)videoURL modelURL:(NSURL *)modelURL
+          computeMode:(FaceComputeMode)computeMode progress:(void (^)(double))progress error:(NSError **)error {
     if (!source || !videoURL) {
         if (error) *error = ProcessingError(@"请选择源人脸照片和目标视频。");
         return nil;
@@ -571,7 +593,8 @@ static NSError *WriteVideoFrames(AVAsset *asset, AVAssetTrack *audioTrack, const
             return nil;
         }
 
-        auto engine = std::make_unique<FaceFusion>(modelURL.fileSystemRepresentation);
+        auto engine = std::make_unique<FaceFusion>(modelURL.fileSystemRepresentation, nullptr, nullptr,
+                                                   EngineComputeMode(computeMode));
         engine->setReleaseModelsAfterSwap(false);
         if (engine->setSource(sourceImage) != 0) {
             if (error) *error = ProcessingError(@"源人脸照片中未检测到人脸。");

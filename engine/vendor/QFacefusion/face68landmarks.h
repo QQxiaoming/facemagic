@@ -11,7 +11,8 @@
 class Face68Landmarks : public OnnxBase
 {
 public:
-	Face68Landmarks(std::string modelpath, LoggerCallback logger = nullptr, void* user_data = nullptr);
+	Face68Landmarks(std::string modelpath, LoggerCallback logger = nullptr, void* user_data = nullptr,
+                    ComputeMode compute_mode = ComputeMode::CPU);
     std::vector<cv::Point2f> detect(cv::Mat srcimg, const FaceFusionUtils::Bbox bounding_box, std::vector<cv::Point2f> &face_landmark_5of68);
 private:
     void preprocess(cv::Mat img, const FaceFusionUtils::Bbox bounding_box);

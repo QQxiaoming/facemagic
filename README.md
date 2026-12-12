@@ -6,6 +6,8 @@ FaceMagic 是开发中的 iPhone 和 iPad 本地人脸融合应用。当前版�
 
 图片融合时显示基于处理阶段的估算进度，并非准确的耗时百分比。
 
+输入页面的“推理设备”可选择 `CPU`（默认，ONNX Runtime CPU）、`ALL`（Core ML 自动选择 CPU、GPU 或神经网络引擎）或 `CPU + GPU`（Core ML 使用 CPU 和 GPU，不使用神经网络引擎）。设置会保存，图片和视频均使用所选模式；处理开始后不可更改。Core ML 不保证全部算子使用加速设备，不支持的部分会回退到 CPU，因此速度、内存和画质可能因模型和设备而异；首次加载也可能较慢。如果加速模式无法加载或效果不理想，可切回 CPU。
+
 选择输入照片时，应用会请求相册访问权限；即使拒绝，也可以通过系统照片选择器选择照片。轻点“保存到相册”时，应用会请求添加照片的权限；如果之前拒绝，可在系统设置中的 FaceMagic 权限中允许添加照片后重试。
 
 图片和模型在设备本地处理，不会由应用上传。请仅处理获得授权的照片并遵守适用法律和模型许可。
@@ -34,7 +36,7 @@ FaceMagic 是开发中的 iPhone 和 iPad 本地人脸融合应用。当前版�
 
 ## 引擎验证
 
-需要 CMake、OpenCV 和 ONNX Runtime C++ 库：
+需要 CMake、OpenCV 和 ONNX Runtime C++ 库；iOS 构建需要包含 Core ML 的 ONNX Runtime 1.21.0：
 
 ```sh
 cmake -S engine -B engine/build -DONNXRUNTIME_ROOT=/path/to/onnxruntime

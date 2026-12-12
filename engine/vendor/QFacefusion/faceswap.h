@@ -11,7 +11,8 @@
 class SwapFace : public OnnxBase
 {
 public:
-	SwapFace(std::string modelpath, LoggerCallback logger = nullptr, void* user_data = nullptr);
+	SwapFace(std::string modelpath, LoggerCallback logger = nullptr, void* user_data = nullptr,
+             ComputeMode compute_mode = ComputeMode::CPU);
 	cv::Mat process(cv::Mat target_img, const std::vector<float> source_face_embedding, const std::vector<cv::Point2f> target_landmark_5);
 	~SwapFace();  // 析构函数, 释放内存
 private:

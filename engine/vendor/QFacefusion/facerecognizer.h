@@ -10,7 +10,8 @@
 class FaceEmbdding : public OnnxBase
 {
 public:
-    FaceEmbdding(std::string modelpath, OnnxBase::LoggerCallback logger = nullptr, void* user_data = nullptr);
+    FaceEmbdding(std::string modelpath, OnnxBase::LoggerCallback logger = nullptr, void* user_data = nullptr,
+                 ComputeMode compute_mode = ComputeMode::CPU);
 	std::vector<float> detect(cv::Mat srcimg, const std::vector<cv::Point2f> face_landmark_5);
 private:
 	void preprocess(cv::Mat img, const std::vector<cv::Point2f> face_landmark_5);

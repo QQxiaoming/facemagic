@@ -16,7 +16,8 @@ using namespace FaceFusionUtils;
         m_progress_end = end>100?100:end;           \
 	}while(0)
 
-FaceFusion::FaceFusion(const std::string &model_path, OnnxBase::LoggerCallback logger, void* user_data) 
+FaceFusion::FaceFusion(const std::string &model_path, OnnxBase::LoggerCallback logger, void* user_data,
+                       OnnxBase::ComputeMode compute_mode)
 	: m_pCb(
 		[this](float progressVal, const std::string& message, void* user_data){
 			if(this->m_progress_start == 0 && this->m_progress_end == 0) {
@@ -32,13 +33,13 @@ FaceFusion::FaceFusion(const std::string &model_path, OnnxBase::LoggerCallback l
 		}
 	)
 	, m_model_path(model_path)
-	, m_detect_face_net(m_model_path+"/yoloface_8n.onnx",logger, user_data, m_pCb)
-	, m_detect_68landmarks_net(m_model_path+"/2dfan4.onnx",logger, user_data, m_pCb)
-	, m_face_embedding_net(m_model_path+"/arcface_w600k_r50.onnx",logger, user_data, m_pCb)
-	, m_face_classifier_net(m_model_path+"/fairface.onnx",logger, user_data, m_pCb)
-	, m_swap_face_net(m_model_path+"/"+INSWAPPER_NAME,logger, user_data, m_pCb)
-	, m_enhance_face_net(m_model_path+"/gfpgan_1.4.onnx",logger, user_data, m_pCb)
-	, m_styleganexage_net(m_model_path+"/styleganex_age.onnx",logger, user_data, m_pCb) {
+	, m_detect_face_net(m_model_path+"/yoloface_8n.onnx",logger, user_data, m_pCb, compute_mode)
+	, m_detect_68landmarks_net(m_model_path+"/2dfan4.onnx",logger, user_data, m_pCb, compute_mode)
+	, m_face_embedding_net(m_model_path+"/arcface_w600k_r50.onnx",logger, user_data, m_pCb, compute_mode)
+	, m_face_classifier_net(m_model_path+"/fairface.onnx",logger, user_data, m_pCb, compute_mode)
+	, m_swap_face_net(m_model_path+"/"+INSWAPPER_NAME,logger, user_data, m_pCb, compute_mode)
+	, m_enhance_face_net(m_model_path+"/gfpgan_1.4.onnx",logger, user_data, m_pCb, compute_mode)
+	, m_styleganexage_net(m_model_path+"/styleganex_age.onnx",logger, user_data, m_pCb, compute_mode) {
 }
 
 FaceFusion::~FaceFusion() {
