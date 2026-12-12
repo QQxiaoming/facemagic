@@ -19,6 +19,11 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
+      - name: Select Xcode 26.2
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: '26.2'
+
       - name: Cache OpenCV archive
         id: opencv-cache
         uses: actions/cache@v5
@@ -151,7 +156,20 @@ jobs:
         run: |
           set -euo pipefail
           cmake --build engine/build-simulator --config Release --target engine_smoke_test face_processor_test video_audio_pacing_test
-          device="$(xcrun simctl list devices available --json | python3 -c 'import json,sys; data=json.load(sys.stdin); print(next(d["udid"] for runtime,devices in data["devices"].items() if "iOS" in runtime for d in devices if "iPhone" in d["name"]))')"
+          device="$(xcrun simctl list devices available --json | python3 -c '
+          import json, sys
+          data = json.load(sys.stdin)
+          devices = [
+              device["udid"]
+              for runtime, runtime_devices in data["devices"].items()
+              if runtime.endswith("iOS-26-2")
+              for device in runtime_devices
+              if "iPhone" in device["name"]
+          ]
+          if not devices:
+              raise SystemExit("No iOS 26.2 iPhone simulator is available")
+          print(devices[0])
+          ')"
           xcrun simctl boot "$device"
           xcrun simctl bootstatus "$device" -b
           xcrun simctl spawn "$device" "$GITHUB_WORKSPACE/engine/build-simulator/Release-iphonesimulator/engine_smoke_test.app/engine_smoke_test"
