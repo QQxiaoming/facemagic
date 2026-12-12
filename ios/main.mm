@@ -40,13 +40,20 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
 @interface PhotoCard : UIControl
 - (instancetype)initWithTitle:(NSString *)title detail:(NSString *)detail symbol:(NSString *)symbol;
 - (void)setPhoto:(UIImage *)photo;
-- (void)setVideoSelected;
+- (void)setVideoURL:(NSURL *)url;
+- (void)setVideoPreviewActive:(BOOL)active;
 @end
 
 @implementation PhotoCard {
     NSString *_photoTitle;
     UIImageView *_photoView;
     UIView *_placeholder;
+    UIView *_preview;
+    NSURL *_selectedVideoURL;
+    BOOL _videoPreviewActive;
+    AVQueuePlayer *_videoPlayer;
+    AVPlayerLooper *_videoLooper;
+    AVPlayerLayer *_videoLayer;
     GlassPanel *_panel;
 }
 
@@ -81,23 +88,23 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
         [stack.trailingAnchor constraintEqualToAnchor:_panel.contentView.trailingAnchor constant:-10]
     ]];
 
-    UIView *preview = [UIView new];
-    preview.backgroundColor = [UIColor.tertiarySystemFillColor colorWithAlphaComponent:0.65];
-    preview.layer.cornerRadius = 14;
-    preview.layer.cornerCurve = kCACornerCurveContinuous;
-    preview.clipsToBounds = YES;
-    [preview.heightAnchor constraintEqualToConstant:180].active = YES;
-    [stack addArrangedSubview:preview];
+    _preview = [UIView new];
+    _preview.backgroundColor = [UIColor.tertiarySystemFillColor colorWithAlphaComponent:0.65];
+    _preview.layer.cornerRadius = 14;
+    _preview.layer.cornerCurve = kCACornerCurveContinuous;
+    _preview.clipsToBounds = YES;
+    [_preview.heightAnchor constraintEqualToConstant:180].active = YES;
+    [stack addArrangedSubview:_preview];
 
     _photoView = [UIImageView new];
     _photoView.contentMode = UIViewContentModeScaleAspectFit;
     _photoView.translatesAutoresizingMaskIntoConstraints = NO;
-    [preview addSubview:_photoView];
+    [_preview addSubview:_photoView];
     [NSLayoutConstraint activateConstraints:@[
-        [_photoView.topAnchor constraintEqualToAnchor:preview.topAnchor],
-        [_photoView.bottomAnchor constraintEqualToAnchor:preview.bottomAnchor],
-        [_photoView.leadingAnchor constraintEqualToAnchor:preview.leadingAnchor],
-        [_photoView.trailingAnchor constraintEqualToAnchor:preview.trailingAnchor]
+        [_photoView.topAnchor constraintEqualToAnchor:_preview.topAnchor],
+        [_photoView.bottomAnchor constraintEqualToAnchor:_preview.bottomAnchor],
+        [_photoView.leadingAnchor constraintEqualToAnchor:_preview.leadingAnchor],
+        [_photoView.trailingAnchor constraintEqualToAnchor:_preview.trailingAnchor]
     ]];
 
     UIStackView *placeholder = [UIStackView new];
@@ -116,12 +123,12 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     prompt.adjustsFontForContentSizeCategory = YES;
     [placeholder addArrangedSubview:icon];
     [placeholder addArrangedSubview:prompt];
-    [preview addSubview:placeholder];
+    [_preview addSubview:placeholder];
     [NSLayoutConstraint activateConstraints:@[
-        [placeholder.centerXAnchor constraintEqualToAnchor:preview.centerXAnchor],
-        [placeholder.centerYAnchor constraintEqualToAnchor:preview.centerYAnchor],
-        [placeholder.leadingAnchor constraintGreaterThanOrEqualToAnchor:preview.leadingAnchor constant:8],
-        [placeholder.trailingAnchor constraintLessThanOrEqualToAnchor:preview.trailingAnchor constant:-8]
+        [placeholder.centerXAnchor constraintEqualToAnchor:_preview.centerXAnchor],
+        [placeholder.centerYAnchor constraintEqualToAnchor:_preview.centerYAnchor],
+        [placeholder.leadingAnchor constraintGreaterThanOrEqualToAnchor:_preview.leadingAnchor constant:8],
+        [placeholder.trailingAnchor constraintLessThanOrEqualToAnchor:_preview.trailingAnchor constant:-8]
     ]];
     _placeholder = placeholder;
 
@@ -144,18 +151,69 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
 }
 
 - (void)setPhoto:(UIImage *)photo {
+    [self stopVideoPreview];
+    _selectedVideoURL = nil;
     _photoView.image = photo;
+    _photoView.hidden = NO;
     _placeholder.hidden = photo != nil;
     self.accessibilityLabel = _photoTitle;
     self.accessibilityValue = photo ? @"已选择照片" : @"未选择照片";
 }
 
-- (void)setVideoSelected {
+- (void)setVideoURL:(NSURL *)url {
+    [self stopVideoPreview];
+    _selectedVideoURL = url;
     _photoView.image = [UIImage systemImageNamed:@"video.fill"];
     _photoView.tintColor = UIColor.systemIndigoColor;
+    _photoView.hidden = NO;
     _placeholder.hidden = YES;
     self.accessibilityLabel = _photoTitle;
     self.accessibilityValue = @"已选择视频";
+    [self updateVideoPreview];
+}
+
+- (void)setVideoPreviewActive:(BOOL)active {
+    _videoPreviewActive = active;
+    [self updateVideoPreview];
+}
+
+- (void)updateVideoPreview {
+    if (!_videoPreviewActive || !_selectedVideoURL) {
+        [self stopVideoPreview];
+        return;
+    }
+    if (_videoPlayer) return;
+    _photoView.hidden = YES;
+    AVPlayerItem *item = [AVPlayerItem playerItemWithURL:_selectedVideoURL];
+    _videoPlayer = [AVQueuePlayer queuePlayerWithItems:@[]];
+    _videoPlayer.muted = YES;
+    _videoLooper = [AVPlayerLooper playerLooperWithPlayer:_videoPlayer templateItem:item];
+    _videoLayer = [AVPlayerLayer playerLayerWithPlayer:_videoPlayer];
+    _videoLayer.videoGravity = AVLayerVideoGravityResizeAspect;
+    _videoLayer.frame = _preview.bounds;
+    [_preview.layer insertSublayer:_videoLayer atIndex:0];
+    [_videoPlayer play];
+    self.accessibilityValue = @"已选择视频，正在静音预览";
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    _videoLayer.frame = _preview.bounds;
+}
+
+- (void)stopVideoPreview {
+    [_videoPlayer pause];
+    [_videoLooper disableLooping];
+    [_videoPlayer removeAllItems];
+    _videoLayer.player = nil;
+    [_videoLayer removeFromSuperlayer];
+    _videoLayer = nil;
+    _videoLooper = nil;
+    _videoPlayer = nil;
+    if (_selectedVideoURL) {
+        _photoView.hidden = NO;
+        self.accessibilityValue = @"已选择视频";
+    }
 }
 
 - (void)setHighlighted:(BOOL)highlighted {
@@ -317,6 +375,7 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     CAGradientLayer *_backgroundGradient;
     PhotoCard *_sourceCard;
     PhotoCard *_targetCard;
+    UIScrollView *_inputScrollView;
     UIStackView *_photoStack;
     UIStackView *_resultSection;
     GlassPanel *_modelPanel;
@@ -329,6 +388,16 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     UIProgressView *_progressView;
     UILabel *_progressLabel;
     BOOL _processingMedia;
+    BOOL _inputPageVisible;
+    BOOL _cancelRequested;
+    BOOL _videoPreviewUpdateScheduled;
+    UIImage *_pendingVideoPreviewFrame;
+    double _pendingProgressValue;
+    BOOL _progressUpdateScheduled;
+    GlassPanel *_videoPreviewPanel;
+    UIImageView *_videoPreviewView;
+    UILabel *_videoPreviewStatusLabel;
+    UIButton *_cancelProcessingButton;
     UIButton *_modelButton;
     UIButton *_processButton;
     UIButton *_previewButton;
@@ -361,6 +430,7 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
 
     UIScrollView *scroll = [UIScrollView new];
     scroll.translatesAutoresizingMaskIntoConstraints = NO;
+    _inputScrollView = scroll;
     [self.view addSubview:scroll];
     UIStackView *stack = [UIStackView new];
     stack.axis = UILayoutConstraintAxisVertical;
@@ -478,6 +548,51 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     _progressLabel = [self label:@"" style:UIFontTextStyleFootnote color:UIColor.secondaryLabelColor];
     _progressLabel.hidden = YES;
     [stack addArrangedSubview:_progressLabel];
+    _videoPreviewPanel = [GlassPanel new];
+    _videoPreviewPanel.hidden = YES;
+    UIStackView *videoPreviewStack = [UIStackView new];
+    videoPreviewStack.axis = UILayoutConstraintAxisVertical;
+    videoPreviewStack.spacing = 10;
+    videoPreviewStack.translatesAutoresizingMaskIntoConstraints = NO;
+    [_videoPreviewPanel.contentView addSubview:videoPreviewStack];
+    NSLayoutConstraint *videoPreviewBottom = [videoPreviewStack.bottomAnchor
+        constraintEqualToAnchor:_videoPreviewPanel.contentView.bottomAnchor constant:-14];
+    videoPreviewBottom.priority = UILayoutPriorityRequired - 1;
+    [NSLayoutConstraint activateConstraints:@[
+        [videoPreviewStack.topAnchor constraintEqualToAnchor:_videoPreviewPanel.contentView.topAnchor constant:14],
+        videoPreviewBottom,
+        [videoPreviewStack.leadingAnchor constraintEqualToAnchor:_videoPreviewPanel.contentView.leadingAnchor constant:14],
+        [videoPreviewStack.trailingAnchor constraintEqualToAnchor:_videoPreviewPanel.contentView.trailingAnchor constant:-14]
+    ]];
+    [videoPreviewStack addArrangedSubview:[self label:@"视频融合实时预览"
+        style:UIFontTextStyleHeadline color:UIColor.labelColor]];
+    _videoPreviewView = [UIImageView new];
+    _videoPreviewView.backgroundColor = UIColor.blackColor;
+    _videoPreviewView.contentMode = UIViewContentModeScaleAspectFit;
+    _videoPreviewView.translatesAutoresizingMaskIntoConstraints = NO;
+    _videoPreviewView.clipsToBounds = YES;
+    _videoPreviewView.layer.cornerRadius = 12;
+    _videoPreviewView.isAccessibilityElement = YES;
+    _videoPreviewView.accessibilityLabel = @"视频融合最新画面预览";
+    [_videoPreviewView.heightAnchor constraintEqualToConstant:220].active = YES;
+    [videoPreviewStack addArrangedSubview:_videoPreviewView];
+    _videoPreviewStatusLabel = [self label:@"显示最新完成融合的画面。停止处理将放弃本次视频结果。"
+        style:UIFontTextStyleFootnote color:UIColor.secondaryLabelColor];
+    [videoPreviewStack addArrangedSubview:_videoPreviewStatusLabel];
+    _cancelProcessingButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    UIButtonConfiguration *cancelConfiguration = [UIButtonConfiguration grayButtonConfiguration];
+    cancelConfiguration.title = @"停止处理";
+    cancelConfiguration.image = [UIImage systemImageNamed:@"stop.fill"];
+    cancelConfiguration.imagePadding = 8;
+    cancelConfiguration.contentInsets = NSDirectionalEdgeInsetsMake(12, 14, 12, 14);
+    cancelConfiguration.cornerStyle = UIButtonConfigurationCornerStyleLarge;
+    _cancelProcessingButton.configuration = cancelConfiguration;
+    _cancelProcessingButton.tintColor = UIColor.systemRedColor;
+    _cancelProcessingButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
+    [_cancelProcessingButton addTarget:self action:@selector(cancelVideoProcessing)
+                      forControlEvents:UIControlEventTouchUpInside];
+    [videoPreviewStack addArrangedSubview:_cancelProcessingButton];
+    [stack addArrangedSubview:_videoPreviewPanel];
     [stack setCustomSpacing:8 afterView:_processButton];
 
     UIScrollView *resultScroll = [UIScrollView new];
@@ -566,7 +681,27 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     [self updatePhotoLayout];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(applicationDidBecomeActive:)
                                                  name:UIApplicationDidBecomeActiveNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(applicationWillResignActive:)
+                                                 name:UIApplicationWillResignActiveNotification object:nil];
     [self refreshModels];
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    _inputPageVisible = YES;
+    [self updateTargetVideoPreview];
+}
+
+- (void)viewWillDisappear:(BOOL)animated {
+    [super viewWillDisappear:animated];
+    _inputPageVisible = NO;
+    [self updateTargetVideoPreview];
+}
+
+- (void)updateTargetVideoPreview {
+    [_targetCard setVideoPreviewActive:_inputPageVisible && !_processingMedia &&
+        self.tabBarController.selectedViewController == self.navigationController &&
+        UIApplication.sharedApplication.applicationState == UIApplicationStateActive];
 }
 
 - (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
@@ -607,12 +742,14 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
 }
 
 - (void)updateControls {
+    [self updateTargetVideoPreview];
     _sourceCard.enabled = !_busy;
     _targetCard.enabled = !_busy;
     _modelButton.enabled = !_busy;
     _computeModeControl.enabled = !_busy;
     BOOL hasResult = _result || _resultVideoURL;
     _processButton.enabled = !_busy && _source && (_target || _targetVideoURL) && _modelsReady;
+    _cancelProcessingButton.enabled = _processingMedia && !_cancelRequested;
     _previewButton.enabled = !_busy && hasResult;
     _shareButton.enabled = !_busy && hasResult;
     _saveButton.enabled = !_busy && hasResult;
@@ -625,6 +762,71 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     } else {
         [_activity stopAnimating];
     }
+}
+
+- (BOOL)isVideoCancellationRequested {
+    @synchronized (self) {
+        return _cancelRequested;
+    }
+}
+
+- (void)cancelVideoProcessing {
+    if (!_processingMedia || _videoPreviewPanel.hidden || _cancelRequested) return;
+    @synchronized (self) {
+        _cancelRequested = YES;
+    }
+    _cancelProcessingButton.enabled = NO;
+    _videoPreviewStatusLabel.text = @"正在停止；当前画面完成后将结束处理。";
+    _status.text = @"正在停止视频处理…";
+    UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, _status.text);
+}
+
+- (void)enqueueVideoPreviewFrame:(UIImage *)frame {
+    @synchronized (self) {
+        _pendingVideoPreviewFrame = frame;
+        if (_videoPreviewUpdateScheduled) return;
+        _videoPreviewUpdateScheduled = YES;
+    }
+    __weak MainViewController *weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        MainViewController *strongSelf = weakSelf;
+        if (!strongSelf) return;
+        UIImage *latestFrame = nil;
+        @synchronized (strongSelf) {
+            latestFrame = strongSelf->_pendingVideoPreviewFrame;
+            strongSelf->_pendingVideoPreviewFrame = nil;
+            strongSelf->_videoPreviewUpdateScheduled = NO;
+        }
+        if (strongSelf->_processingMedia && !strongSelf->_videoPreviewPanel.hidden) {
+            strongSelf->_videoPreviewView.image = latestFrame;
+            if (!strongSelf->_cancelRequested) {
+                strongSelf->_videoPreviewStatusLabel.text = @"正在显示最新完成融合的画面。停止处理将放弃本次视频结果。";
+            }
+        }
+    });
+}
+
+- (void)enqueueProgressUpdate:(double)progress video:(BOOL)video {
+    @synchronized (self) {
+        _pendingProgressValue = MAX(_pendingProgressValue, progress);
+        if (_progressUpdateScheduled) return;
+        _progressUpdateScheduled = YES;
+    }
+    __weak MainViewController *weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        MainViewController *strongSelf = weakSelf;
+        if (!strongSelf) return;
+        double latestProgress;
+        @synchronized (strongSelf) {
+            latestProgress = strongSelf->_pendingProgressValue;
+            strongSelf->_progressUpdateScheduled = NO;
+        }
+        if (!strongSelf->_processingMedia || latestProgress < strongSelf->_progressView.progress) return;
+        [strongSelf->_progressView setProgress:latestProgress animated:YES];
+        strongSelf->_progressLabel.text = video
+            ? [NSString stringWithFormat:@"视频处理进度：%.0f%%", latestProgress * 100]
+            : [NSString stringWithFormat:@"融合阶段进度（估算）：%.0f%%", latestProgress * 100];
+    });
 }
 
 - (void)computeModeChanged {
@@ -672,10 +874,10 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
         _source = image;
         [_sourceCard setPhoto:image];
     } else {
+        [_targetCard setPhoto:image];
         if (_targetVideoURL) [[NSFileManager defaultManager] removeItemAtURL:_targetVideoURL error:nil];
         _targetVideoURL = nil;
         _target = image;
-        [_targetCard setPhoto:image];
     }
     [self clearResult];
     _status.text = @"照片和模型仅在此设备上处理。";
@@ -771,12 +973,12 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
                         self->_status.text = error.localizedDescription ?: @"无法读取所选视频。";
                         UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, self->_status.text);
                     } else {
+                        [self->_targetCard setVideoURL:copiedURL];
                         if (self->_targetVideoURL) {
                             [[NSFileManager defaultManager] removeItemAtURL:self->_targetVideoURL error:nil];
                         }
                         self->_targetVideoURL = copiedURL;
                         self->_target = nil;
-                        [self->_targetCard setVideoSelected];
                         [self clearResult];
                         self->_status.text = @"视频和模型仅在此设备上处理。";
                     }
@@ -808,7 +1010,12 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
 }
 
 - (void)applicationDidBecomeActive:(NSNotification *)notification {
+    [self updateTargetVideoPreview];
     [self refreshModels];
+}
+
+- (void)applicationWillResignActive:(NSNotification *)notification {
+    [_targetCard setVideoPreviewActive:NO];
 }
 
 - (void)refreshModels {
@@ -837,11 +1044,25 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     if (!_source || (!_target && !_targetVideoURL) || !_modelsReady) return;
     _busy = YES;
     [self clearResult];
+    BOOL video = _targetVideoURL != nil;
+    @synchronized (self) {
+        _cancelRequested = NO;
+        _pendingProgressValue = 0;
+    }
     _processingMedia = YES;
+    [self updateTargetVideoPreview];
     _progressView.progress = 0;
     _progressView.hidden = NO;
     _progressLabel.hidden = NO;
-    BOOL video = _targetVideoURL != nil;
+    _videoPreviewPanel.hidden = !video;
+    _videoPreviewView.image = nil;
+    _videoPreviewStatusLabel.text = @"正在准备首帧预览；停止处理将放弃本次视频结果。";
+    _cancelProcessingButton.enabled = video;
+    if (video) {
+        [self.view layoutIfNeeded];
+        CGRect previewRect = [_videoPreviewPanel convertRect:_videoPreviewPanel.bounds toView:_inputScrollView];
+        [_inputScrollView scrollRectToVisible:previewRect animated:YES];
+    }
     BOOL idleTimerWasDisabled = UIApplication.sharedApplication.idleTimerDisabled;
     if (video) UIApplication.sharedApplication.idleTimerDisabled = YES;
     _progressLabel.text = video ? @"视频处理进度：0%" : @"融合阶段进度（估算）：0%";
@@ -856,19 +1077,20 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
         @autoreleasepool {
             NSError *error = nil;
             void (^reportProgress)(double) = ^(double progress) {
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    if (!self->_processingMedia || progress < self->_progressView.progress) return;
-                    [self->_progressView setProgress:progress animated:YES];
-                    self->_progressLabel.text = video
-                        ? [NSString stringWithFormat:@"视频处理进度：%.0f%%", progress * 100]
-                        : [NSString stringWithFormat:@"融合阶段进度（估算）：%.0f%%", progress * 100];
-                });
+                [self enqueueProgressUpdate:progress video:video];
+            };
+            void (^reportPreview)(UIImage *) = ^(UIImage *frame) {
+                [self enqueueVideoPreviewFrame:frame];
+            };
+            BOOL (^shouldCancel)(void) = ^BOOL {
+                return [self isVideoCancellationRequested];
             };
             UIImage *result = nil;
             NSURL *resultVideoURL = nil;
             if (video) {
                 resultVideoURL = [FaceProcessor swapSource:source videoURL:targetVideoURL modelURL:url
-                    computeMode:computeMode progress:reportProgress error:&error];
+                    computeMode:computeMode progress:reportProgress preview:reportPreview
+                    shouldCancel:shouldCancel error:&error];
             } else {
                 result = [FaceProcessor swapSource:source target:target modelURL:url
                 computeMode:computeMode
@@ -878,20 +1100,34 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
             }
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (video) UIApplication.sharedApplication.idleTimerDisabled = idleTimerWasDisabled;
+                BOOL cancelled = video && error.domain.length &&
+                    [error.domain isEqualToString:@"FaceMagic"] &&
+                    error.code == FaceProcessorErrorCodeCancelled;
                 self->_processingMedia = NO;
                 self->_progressView.hidden = YES;
                 self->_progressLabel.hidden = YES;
+                self->_videoPreviewPanel.hidden = YES;
+                self->_videoPreviewView.image = nil;
                 self->_busy = NO;
+                if (video && !resultVideoURL) {
+                    [self.view layoutIfNeeded];
+                    CGRect processRect = [self->_processButton convertRect:self->_processButton.bounds
+                                                                    toView:self->_inputScrollView];
+                    [self->_inputScrollView scrollRectToVisible:processRect animated:YES];
+                }
                 self->_result = result;
                 self->_resultVideoURL = resultVideoURL;
                 self->_resultView.image = result ?: (resultVideoURL
                     ? [UIImage systemImageNamed:@"video.fill"] : nil);
-                self->_status.text = (result || resultVideoURL) ? @"处理完成。" :
-                    (error.localizedDescription ?: @"处理失败。");
-                [self refreshModels];
+                self->_status.text = cancelled ? @"已提前停止处理，未生成完整结果视频。" :
+                    ((result || resultVideoURL) ? @"处理完成。" :
+                    (error.localizedDescription ?: @"处理失败。"));
+                if (!cancelled) self->_videoPreviewStatusLabel.text = @"显示最新完成融合的画面。停止处理将放弃本次视频结果。";
                 if (result || resultVideoURL) {
                     self.tabBarController.selectedIndex = 1;
-                } else {
+                }
+                [self refreshModels];
+                if (!result && !resultVideoURL) {
                     self->_emptyResultLabel.text = self->_status.text;
                 }
                 UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, self->_status.text);

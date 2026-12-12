@@ -18,6 +18,16 @@ static NSError *ProcessingError(NSString *message) {
                            userInfo:@{NSLocalizedDescriptionKey: message}];
 }
 
+static NSError *ProcessingCancelledError(void) {
+    return [NSError errorWithDomain:@"FaceMagic" code:FaceProcessorErrorCodeCancelled
+                           userInfo:@{NSLocalizedDescriptionKey: @"视频处理已停止。"}];
+}
+
+static BOOL IsProcessingCancelled(NSError *error) {
+    return [error.domain isEqualToString:@"FaceMagic"] &&
+        error.code == FaceProcessorErrorCodeCancelled;
+}
+
 static OnnxBase::ComputeMode EngineComputeMode(FaceComputeMode mode) {
     switch (mode) {
         case FaceComputeModeCPU: return OnnxBase::ComputeMode::CPU;
@@ -80,6 +90,22 @@ static std::string VideoFramePath(NSURL *directory, size_t index) {
     return url.fileSystemRepresentation;
 }
 
+static UIImage *VideoPreviewImage(const cv::Mat &frame) {
+    if (frame.empty()) return nil;
+    constexpr int maxDimension = 640;
+    double scale = std::min(1.0, double(maxDimension) / std::max(frame.cols, frame.rows));
+    cv::Mat resized;
+    const cv::Mat *preview = &frame;
+    if (scale < 1.0) {
+        cv::resize(frame, resized, cv::Size(), scale, scale, cv::INTER_AREA);
+        preview = &resized;
+    }
+    std::vector<unsigned char> bytes;
+    if (!cv::imencode(".jpg", *preview, bytes, {cv::IMWRITE_JPEG_QUALITY, 78})) return nil;
+    NSData *data = [NSData dataWithBytes:bytes.data() length:bytes.size()];
+    return [UIImage imageWithData:data];
+}
+
 static const std::vector<int> kVideoFrameJPEGParams = {cv::IMWRITE_JPEG_QUALITY, 95};
 
 struct VideoGeometry {
@@ -96,7 +122,7 @@ struct VideoGeometry {
 // long-lived reader/writer sessions can be interrupted by the system (AVErrorOperationInterrupted).
 static NSError *ExtractVideoFrames(AVAsset *asset, AVAssetTrack *track, const VideoGeometry &geometry,
                                    NSURL *directory, std::vector<CMTime> &times, double durationSeconds,
-                                   void (^progress)(double)) {
+                                   void (^progress)(double), BOOL (^shouldCancel)(void)) {
     NSDictionary *pixelSettings = @{
         (id)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA)
     };
@@ -115,6 +141,10 @@ static NSError *ExtractVideoFrames(AVAsset *asset, AVAssetTrack *track, const Vi
         }
         while (!failure) {
             @autoreleasepool {
+                if (shouldCancel && shouldCancel()) {
+                    failure = ProcessingCancelledError();
+                    break;
+                }
                 ScopedCFRef<CMSampleBufferRef> sample([output copyNextSampleBuffer]);
                 if (!sample.get()) break;
                 CMTime time = CMSampleBufferGetPresentationTimeStamp(sample.get());
@@ -166,6 +196,7 @@ static NSError *ExtractVideoFrames(AVAsset *asset, AVAssetTrack *track, const Vi
         }
         if (reader.status == AVAssetReaderStatusReading) [reader cancelReading];
         if (!failure) return nil;
+        if (IsProcessingCancelled(failure)) return failure;
         if (attempt >= 2 || !IsMediaInterruption(failure)) return failure;
         NSLog(@"Video reading interrupted after %zu frames; retrying", times.size());
         [NSThread sleepForTimeInterval:0.5];
@@ -174,7 +205,8 @@ static NSError *ExtractVideoFrames(AVAsset *asset, AVAssetTrack *track, const Vi
 
 static NSError *WriteVideoFramesOnce(AVAsset *asset, AVAssetTrack *audioTrack, const VideoGeometry &geometry,
                                      NSURL *directory, const std::vector<CMTime> &times, NSURL *outputURL,
-                                     size_t &completedFrames, void (^progress)(double)) {
+                                     size_t &completedFrames, void (^progress)(double),
+                                     BOOL (^shouldCancel)(void)) {
     completedFrames = 0;
     NSError *failure = nil;
     AVAssetReader *audioReader = nil;
@@ -266,13 +298,22 @@ static NSError *WriteVideoFramesOnce(AVAsset *asset, AVAssetTrack *audioTrack, c
                 ScopedCFRef<CMSampleBufferRef> audioSample([audioOutput copyNextSampleBuffer]);
                 while (audioSample.get()) {
                     @autoreleasepool {
+                    if (shouldCancel && shouldCancel()) {
+                        audioFailure = ProcessingCancelledError();
+                        break;
+                    }
                     double audioTime = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(audioSample.get()));
                     if (!std::isfinite(audioTime)) {
                         audioFailure = ProcessingError(@"无法读取音频时间戳。");
                         break;
                     }
-                    while (!audioInput.readyForMoreMediaData && writer.status == AVAssetWriterStatusWriting) {
+                    while (!audioInput.readyForMoreMediaData && writer.status == AVAssetWriterStatusWriting &&
+                           !(shouldCancel && shouldCancel())) {
                         [NSThread sleepForTimeInterval:0.005];
+                    }
+                    if (shouldCancel && shouldCancel()) {
+                        audioFailure = ProcessingCancelledError();
+                        break;
                     }
                     if (writer.status != AVAssetWriterStatusWriting ||
                         ![audioInput appendSampleBuffer:audioSample.get()]) {
@@ -289,6 +330,7 @@ static NSError *WriteVideoFramesOnce(AVAsset *asset, AVAssetTrack *audioTrack, c
                 }
                 if (audioFailure) {
                     audioPacing->cancel();
+                    [audioReader cancelReading];
                     [writer cancelWriting];
                 } else if (writer.status == AVAssetWriterStatusWriting) {
                     [audioInput markAsFinished];
@@ -300,6 +342,10 @@ static NSError *WriteVideoFramesOnce(AVAsset *asset, AVAssetTrack *audioTrack, c
     try {
         for (size_t index = 0; index < times.size() && !failure; ++index) {
             @autoreleasepool {
+                if (shouldCancel && shouldCancel()) {
+                    failure = ProcessingCancelledError();
+                    break;
+                }
                 cv::Mat swapped = cv::imread(VideoFramePath(directory, index), cv::IMREAD_COLOR);
                 if (swapped.empty()) {
                     failure = ProcessingError(@"无法读取临时视频帧。");
@@ -330,8 +376,13 @@ static NSError *WriteVideoFramesOnce(AVAsset *asset, AVAssetTrack *audioTrack, c
                 outputFrame.release();
 
                 audioPacing->advanceVideo(CMTimeGetSeconds(times[index]));
-                while (!videoInput.readyForMoreMediaData && writer.status == AVAssetWriterStatusWriting) {
+                while (!videoInput.readyForMoreMediaData && writer.status == AVAssetWriterStatusWriting &&
+                       !(shouldCancel && shouldCancel())) {
                     [NSThread sleepForTimeInterval:0.005];
+                }
+                if (shouldCancel && shouldCancel()) {
+                    failure = ProcessingCancelledError();
+                    break;
                 }
                 BOOL appended = writer.status == AVAssetWriterStatusWriting &&
                     [adaptor appendPixelBuffer:outputBuffer.get() withPresentationTime:times[index]];
@@ -351,6 +402,7 @@ static NSError *WriteVideoFramesOnce(AVAsset *asset, AVAssetTrack *audioTrack, c
         throw;
     }
 
+    if (!failure && shouldCancel && shouldCancel()) failure = ProcessingCancelledError();
     if (failure) {
         audioPacing->cancel();
         [audioReader cancelReading];
@@ -359,7 +411,15 @@ static NSError *WriteVideoFramesOnce(AVAsset *asset, AVAssetTrack *audioTrack, c
         if (writer.status == AVAssetWriterStatusWriting) [videoInput markAsFinished];
         audioPacing->finishVideo();
     }
-    dispatch_group_wait(audioGroup, DISPATCH_TIME_FOREVER);
+    BOOL cancelled = WaitForVideoCompletion(^long(dispatch_time_t timeout) {
+        return dispatch_group_wait(audioGroup, timeout);
+    }, shouldCancel, ^{
+        audioPacing->cancel();
+        [audioReader cancelReading];
+        [writer cancelWriting];
+    });
+    if (cancelled || IsProcessingCancelled(audioFailure)) failure = ProcessingCancelledError();
+    if (IsProcessingCancelled(failure)) return failure;
     failure = VideoWritingFailure(failure, audioFailure);
     if (!failure && audioReader.status == AVAssetReaderStatusFailed) {
         failure = audioReader.error ?: ProcessingError(@"读取视频音轨失败。");
@@ -377,7 +437,12 @@ static NSError *WriteVideoFramesOnce(AVAsset *asset, AVAssetTrack *audioTrack, c
     [writer finishWritingWithCompletionHandler:^{
         dispatch_semaphore_signal(finished);
     }];
-    dispatch_semaphore_wait(finished, DISPATCH_TIME_FOREVER);
+    cancelled = WaitForVideoCompletion(^long(dispatch_time_t timeout) {
+        return dispatch_semaphore_wait(finished, timeout);
+    }, shouldCancel, ^{
+        [writer cancelWriting];
+    });
+    if (cancelled) return ProcessingCancelledError();
     if (writer.status != AVAssetWriterStatusCompleted) {
         return writer.error ?: ProcessingError(@"无法完成结果视频。");
     }
@@ -386,12 +451,14 @@ static NSError *WriteVideoFramesOnce(AVAsset *asset, AVAssetTrack *audioTrack, c
 
 static NSError *WriteVideoFrames(AVAsset *asset, AVAssetTrack *audioTrack, const VideoGeometry &geometry,
                                  NSURL *directory, const std::vector<CMTime> &times, NSURL *outputURL,
-                                 size_t &completedFrames, void (^progress)(double)) {
+                                 size_t &completedFrames, void (^progress)(double),
+                                 BOOL (^shouldCancel)(void)) {
     for (int attempt = 0;; ++attempt) {
         [[NSFileManager defaultManager] removeItemAtURL:outputURL error:nil];
         NSError *failure = WriteVideoFramesOnce(asset, audioTrack, geometry, directory, times, outputURL,
-                                               completedFrames, progress);
+                                               completedFrames, progress, shouldCancel);
         if (!failure) return nil;
+        if (IsProcessingCancelled(failure)) return failure;
         if (attempt >= 2 || !IsMediaInterruption(failure)) return failure;
         NSLog(@"Video writing interrupted; retrying");
         [NSThread sleepForTimeInterval:0.5];
@@ -518,6 +585,14 @@ static NSError *WriteVideoFrames(AVAsset *asset, AVAssetTrack *audioTrack, const
 
 + (NSURL *)swapSource:(UIImage *)source videoURL:(NSURL *)videoURL modelURL:(NSURL *)modelURL
           computeMode:(FaceComputeMode)computeMode progress:(void (^)(double))progress error:(NSError **)error {
+    return [self swapSource:source videoURL:videoURL modelURL:modelURL computeMode:computeMode
+                   progress:progress preview:nil shouldCancel:nil error:error];
+}
+
++ (NSURL *)swapSource:(UIImage *)source videoURL:(NSURL *)videoURL modelURL:(NSURL *)modelURL
+          computeMode:(FaceComputeMode)computeMode progress:(void (^)(double))progress
+             preview:(void (^)(UIImage *))preview shouldCancel:(BOOL (^)(void))shouldCancel
+              error:(NSError **)error {
     if (!source || !videoURL) {
         if (error) *error = ProcessingError(@"请选择源人脸照片和目标视频。");
         return nil;
@@ -604,8 +679,13 @@ static NSError *WriteVideoFrames(AVAsset *asset, AVAssetTrack *audioTrack, const
         sourceImage.release();
 
         stage = @"读取视频画面";
-        failure = ExtractVideoFrames(asset, videoTrack, geometry, frameDirectory, times, durationSeconds, progress);
+        failure = ExtractVideoFrames(asset, videoTrack, geometry, frameDirectory, times, durationSeconds,
+                                     progress, shouldCancel);
         if (failure) {
+            if (IsProcessingCancelled(failure)) {
+                if (error) *error = failure;
+                return nil;
+            }
             if (error) *error = VideoProcessingError(failure,
                 [NSString stringWithFormat:@"%@，已读取 %zu 帧", stage, times.size()]);
             return nil;
@@ -619,6 +699,10 @@ static NSError *WriteVideoFrames(AVAsset *asset, AVAssetTrack *audioTrack, const
         size_t swappedFrameCount = 0;
         for (size_t index = 0; index < times.size(); ++index) {
             @autoreleasepool {
+                if (shouldCancel && shouldCancel()) {
+                    if (error) *error = ProcessingCancelledError();
+                    return nil;
+                }
                 std::string path = VideoFramePath(frameDirectory, index);
                 cv::Mat frame = cv::imread(path, cv::IMREAD_COLOR);
                 if (frame.empty()) {
@@ -627,7 +711,8 @@ static NSError *WriteVideoFrames(AVAsset *asset, AVAssetTrack *audioTrack, const
                     return nil;
                 }
                 cv::Mat swapped;
-                if (engine->runSwap(frame, swapped) == 0 && !swapped.empty()) {
+                bool didSwapFrame = engine->runSwap(frame, swapped) == 0 && !swapped.empty();
+                if (didSwapFrame) {
                     if (!cv::imwrite(path, swapped, kVideoFrameJPEGParams)) {
                         if (error) *error = VideoProcessingError(
                             ProcessingError(@"无法保存临时视频帧，请检查剩余存储空间。"),
@@ -637,6 +722,16 @@ static NSError *WriteVideoFrames(AVAsset *asset, AVAssetTrack *audioTrack, const
                     ++swappedFrameCount;
                 }
                 completedFrames = index + 1;
+                if (preview) {
+                    UIImage *framePreview = VideoPreviewImage(didSwapFrame ? swapped : frame);
+                    if (!framePreview) {
+                        if (error) *error = VideoProcessingError(
+                            ProcessingError(@"无法生成实时融合预览。"),
+                            [NSString stringWithFormat:@"%@，已处理 %zu/%zu 帧", stage, completedFrames, times.size()]);
+                        return nil;
+                    }
+                    preview(framePreview);
+                }
                 if (progress) progress(0.1 + 0.8 * double(completedFrames) / double(times.size()));
             }
         }
@@ -647,10 +742,18 @@ static NSError *WriteVideoFrames(AVAsset *asset, AVAssetTrack *audioTrack, const
         }
 
         stage = @"编码结果视频";
+        if (shouldCancel && shouldCancel()) {
+            if (error) *error = ProcessingCancelledError();
+            return nil;
+        }
         completedFrames = 0;
         failure = WriteVideoFrames(asset, audioTrack, geometry, frameDirectory, times, outputURL,
-                                   completedFrames, progress);
+                                   completedFrames, progress, shouldCancel);
         if (failure) {
+            if (IsProcessingCancelled(failure)) {
+                if (error) *error = failure;
+                return nil;
+            }
             if (error) *error = VideoProcessingError(failure,
                 [NSString stringWithFormat:@"%@，已处理 %zu/%zu 帧", stage, completedFrames, times.size()]);
             return nil;
