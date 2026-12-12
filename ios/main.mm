@@ -1436,9 +1436,11 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     resultNavigation.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"结果"
         image:[UIImage systemImageNamed:@"sparkles"] tag:1];
     UITabBarController *tabs = [UITabBarController new];
+#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 260000
     if (@available(iOS 26.0, *)) {
         tabs.tabBarMinimizeBehavior = UITabBarMinimizeBehaviorOnScrollDown;
     }
+#endif
     tabs.viewControllers = @[inputNavigation, resultNavigation];
     self.window.rootViewController = tabs;
     [self.window makeKeyAndVisible];
