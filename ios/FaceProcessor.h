@@ -8,6 +8,10 @@ typedef NS_ENUM(NSInteger, FaceComputeMode) {
     FaceComputeModeCPUAndGPU
 };
 
+typedef NS_ENUM(NSInteger, FaceProcessorErrorCode) {
+    FaceProcessorErrorCodeCancelled = 3
+};
+
 @interface FaceProcessor : NSObject
 // Call at launch, before any video task can create an active frame directory.
 + (BOOL)removeAbandonedVideoFramesInDirectory:(NSURL *)directory error:(NSError **)error;
@@ -38,6 +42,14 @@ typedef NS_ENUM(NSInteger, FaceComputeMode) {
                      modelURL:(NSURL *)modelURL
                   computeMode:(FaceComputeMode)computeMode
                      progress:(nullable void (^)(double progress))progress
+                        error:(NSError **)error;
++ (nullable NSURL *)swapSource:(UIImage *)source
+                     videoURL:(NSURL *)videoURL
+                     modelURL:(NSURL *)modelURL
+                  computeMode:(FaceComputeMode)computeMode
+                     progress:(nullable void (^)(double progress))progress
+                      preview:(nullable void (^)(UIImage *frame))preview
+                 shouldCancel:(nullable BOOL (^)(void))shouldCancel
                         error:(NSError **)error;
 @end
 
