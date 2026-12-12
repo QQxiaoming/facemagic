@@ -37,6 +37,55 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
 }
 @end
 
+@interface ImageBackdropView : UIView
+- (void)setImage:(UIImage *)image;
+@end
+
+@implementation ImageBackdropView {
+    UIImageView *_imageView;
+}
+
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        self.backgroundColor = UIColor.blackColor;
+        self.clipsToBounds = YES;
+        _imageView = [UIImageView new];
+        _imageView.contentMode = UIViewContentModeScaleAspectFill;
+        _imageView.clipsToBounds = YES;
+        _imageView.translatesAutoresizingMaskIntoConstraints = NO;
+        [self addSubview:_imageView];
+        UIVisualEffectView *blur = [[UIVisualEffectView alloc]
+            initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleDark]];
+        blur.translatesAutoresizingMaskIntoConstraints = NO;
+        [self addSubview:blur];
+        UIView *scrim = [UIView new];
+        scrim.backgroundColor = [UIColor.blackColor colorWithAlphaComponent:0.18];
+        scrim.translatesAutoresizingMaskIntoConstraints = NO;
+        [self addSubview:scrim];
+        [NSLayoutConstraint activateConstraints:@[
+            [_imageView.topAnchor constraintEqualToAnchor:self.topAnchor],
+            [_imageView.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
+            [_imageView.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
+            [_imageView.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
+            [blur.topAnchor constraintEqualToAnchor:self.topAnchor],
+            [blur.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
+            [blur.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
+            [blur.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
+            [scrim.topAnchor constraintEqualToAnchor:self.topAnchor],
+            [scrim.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
+            [scrim.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
+            [scrim.trailingAnchor constraintEqualToAnchor:self.trailingAnchor]
+        ]];
+    }
+    return self;
+}
+
+- (void)setImage:(UIImage *)image {
+    _imageView.image = image;
+}
+@end
+
 @interface PhotoCard : UIControl
 - (instancetype)initWithTitle:(NSString *)title detail:(NSString *)detail symbol:(NSString *)symbol;
 - (void)setPhoto:(UIImage *)photo;
@@ -408,6 +457,7 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     BOOL _expandedLayout;
     GlassPanel *_modelPanel;
     UILabel *_emptyResultLabel;
+    ImageBackdropView *_resultBackdropView;
     UIImageView *_resultView;
     UILabel *_status;
     UILabel *_modelStatus;
@@ -695,8 +745,19 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     resultActions.spacing = 12;
     [_resultSection addArrangedSubview:resultActions];
     GlassPanel *resultPanel = [GlassPanel new];
+    _resultBackdropView = [ImageBackdropView new];
+    _resultBackdropView.translatesAutoresizingMaskIntoConstraints = NO;
+    _resultBackdropView.hidden = YES;
+    [resultPanel.contentView addSubview:_resultBackdropView];
+    [NSLayoutConstraint activateConstraints:@[
+        [_resultBackdropView.topAnchor constraintEqualToAnchor:resultPanel.contentView.topAnchor],
+        [_resultBackdropView.bottomAnchor constraintEqualToAnchor:resultPanel.contentView.bottomAnchor],
+        [_resultBackdropView.leadingAnchor constraintEqualToAnchor:resultPanel.contentView.leadingAnchor],
+        [_resultBackdropView.trailingAnchor constraintEqualToAnchor:resultPanel.contentView.trailingAnchor]
+    ]];
     _resultView = [UIImageView new];
     _resultView.contentMode = UIViewContentModeScaleAspectFit;
+    _resultView.backgroundColor = UIColor.clearColor;
     _resultView.translatesAutoresizingMaskIntoConstraints = NO;
     [_resultView setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisVertical];
     [_resultView setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
@@ -982,6 +1043,8 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     _resultVideoURL = nil;
     _result = nil;
     _resultView.image = nil;
+    [_resultBackdropView setImage:nil];
+    _resultBackdropView.hidden = YES;
 }
 
 - (void)selectTarget {
@@ -1212,6 +1275,8 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
                 }
                 self->_result = result;
                 self->_resultVideoURL = resultVideoURL;
+                [self->_resultBackdropView setImage:result];
+                self->_resultBackdropView.hidden = result == nil;
                 self->_resultView.image = result ?: (resultVideoURL
                     ? [UIImage systemImageNamed:@"video.fill"] : nil);
                 self->_status.text = cancelled ? @"已提前停止处理，未生成完整结果视频。" :
@@ -1303,6 +1368,10 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     UIViewController *preview = [UIViewController new];
     preview.modalPresentationStyle = UIModalPresentationFullScreen;
     preview.view.backgroundColor = UIColor.blackColor;
+    ImageBackdropView *backdropView = [ImageBackdropView new];
+    [backdropView setImage:_result];
+    backdropView.translatesAutoresizingMaskIntoConstraints = NO;
+    [preview.view addSubview:backdropView];
     UIImageView *imageView = [[UIImageView alloc] initWithImage:_result];
     imageView.contentMode = UIViewContentModeScaleAspectFit;
     imageView.translatesAutoresizingMaskIntoConstraints = NO;
@@ -1320,6 +1389,10 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     }] forControlEvents:UIControlEventTouchUpInside];
     [preview.view addSubview:closeButton];
     [NSLayoutConstraint activateConstraints:@[
+        [backdropView.topAnchor constraintEqualToAnchor:preview.view.topAnchor],
+        [backdropView.bottomAnchor constraintEqualToAnchor:preview.view.bottomAnchor],
+        [backdropView.leadingAnchor constraintEqualToAnchor:preview.view.leadingAnchor],
+        [backdropView.trailingAnchor constraintEqualToAnchor:preview.view.trailingAnchor],
         [imageView.topAnchor constraintEqualToAnchor:preview.view.safeAreaLayoutGuide.topAnchor],
         [imageView.bottomAnchor constraintEqualToAnchor:preview.view.safeAreaLayoutGuide.bottomAnchor],
         [imageView.leadingAnchor constraintEqualToAnchor:preview.view.leadingAnchor],
@@ -1363,6 +1436,9 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     resultNavigation.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"结果"
         image:[UIImage systemImageNamed:@"sparkles"] tag:1];
     UITabBarController *tabs = [UITabBarController new];
+    if (@available(iOS 26.0, *)) {
+        tabs.tabBarMinimizeBehavior = UITabBarMinimizeBehaviorOnScrollDown;
+    }
     tabs.viewControllers = @[inputNavigation, resultNavigation];
     self.window.rootViewController = tabs;
     [self.window makeKeyAndVisible];
