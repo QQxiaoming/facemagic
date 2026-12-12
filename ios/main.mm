@@ -555,9 +555,12 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     videoPreviewStack.spacing = 10;
     videoPreviewStack.translatesAutoresizingMaskIntoConstraints = NO;
     [_videoPreviewPanel.contentView addSubview:videoPreviewStack];
+    NSLayoutConstraint *videoPreviewBottom = [videoPreviewStack.bottomAnchor
+        constraintEqualToAnchor:_videoPreviewPanel.contentView.bottomAnchor constant:-14];
+    videoPreviewBottom.priority = UILayoutPriorityRequired - 1;
     [NSLayoutConstraint activateConstraints:@[
         [videoPreviewStack.topAnchor constraintEqualToAnchor:_videoPreviewPanel.contentView.topAnchor constant:14],
-        [videoPreviewStack.bottomAnchor constraintEqualToAnchor:_videoPreviewPanel.contentView.bottomAnchor constant:-14],
+        videoPreviewBottom,
         [videoPreviewStack.leadingAnchor constraintEqualToAnchor:_videoPreviewPanel.contentView.leadingAnchor constant:14],
         [videoPreviewStack.trailingAnchor constraintEqualToAnchor:_videoPreviewPanel.contentView.trailingAnchor constant:-14]
     ]];
