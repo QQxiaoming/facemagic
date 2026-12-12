@@ -14,8 +14,8 @@ jobs:
     env:
       OPENCV_VERSION: 4.10.0
       OPENCV_SHA256: cbd21c62a4cfdd4cfe7e69c8601d23976e2d2bd05a912d0759debb3052c257db
-      ONNX_VERSION: 1.19.2
-      ONNX_SHA256: fa133c8fe6238445a0dd3e8447baa5c7d16f418caa8e576c7e253ba77b27b61b
+      ONNX_VERSION: 1.21.0
+      ONNX_SHA256: 359b4782cfa2e288e6c4bbb9da1c231b085fb8e0d149faf8c3c843f54576559b
     steps:
       - uses: actions/checkout@v6
 

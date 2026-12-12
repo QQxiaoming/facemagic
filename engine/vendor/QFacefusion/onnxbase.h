@@ -10,6 +10,8 @@
 #include <iomanip>
 #include <functional>
 #include <thread>
+#include <unordered_map>
+#include <stdexcept>
 #include <onnxruntime_cxx_api.h>
 #if defined(COREML_FACEFUSION_BUILD)
 #include <coreml_provider_factory.h>
@@ -17,6 +19,7 @@
 
 class OnnxBase {
 public:
+    enum class ComputeMode { CPU, All, CPUAndGPU };
 	enum OnnxBaseLogLevel {
         OnnxBaseUNKNOWN = 0,
         OnnxBaseFATAL  = 1,
@@ -27,7 +30,8 @@ public:
 	};
 	using LoggerCallback = std::function<void(OnnxBase::OnnxBaseLogLevel, const std::string&, void*)>;
 	using ProgressCallback = std::function<void(float, const std::string&, void*)>;  // progress (0.0-1.0), message, user_data
-    OnnxBase(std::string model_path, LoggerCallback logger = nullptr, void* user_data = nullptr);
+    OnnxBase(std::string model_path, LoggerCallback logger = nullptr, void* user_data = nullptr,
+             ComputeMode compute_mode = ComputeMode::CPU);
     ~OnnxBase();
 	std::vector<Ort::Value> runInferenceWithProgress(Ort::RunOptions& runOptions, 
 		const char* const* input_names, const Ort::Value* input, size_t input_count,

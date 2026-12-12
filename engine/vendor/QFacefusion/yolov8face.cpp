@@ -14,8 +14,8 @@ Yolov8Face::Yolov8Face(string model_path, const float conf_thres, const float io
     this->iou_threshold = iou_thresh;
 }
 
-Yolov8Face::Yolov8Face(string model_path, LoggerCallback logger, void* user_data)
-    : OnnxBase(model_path, logger, user_data)
+Yolov8Face::Yolov8Face(string model_path, LoggerCallback logger, void* user_data, ComputeMode compute_mode)
+    : OnnxBase(model_path, logger, user_data, compute_mode)
 {
     this->input_height = input_node_dims[0][2];
     this->input_width = input_node_dims[0][3];

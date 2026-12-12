@@ -11,7 +11,8 @@
 class FaceEnhance : public OnnxBase
 {
 public:
-	FaceEnhance(std::string modelpath, LoggerCallback logger = nullptr, void* user_data = nullptr);
+	FaceEnhance(std::string modelpath, LoggerCallback logger = nullptr, void* user_data = nullptr,
+                ComputeMode compute_mode = ComputeMode::CPU);
 	cv::Mat process(cv::Mat target_img, const std::vector<cv::Point2f> target_landmark_5);
 private:
 	void preprocess(cv::Mat target_img, const std::vector<cv::Point2f> face_landmark_5, cv::Mat& affine_matrix, cv::Mat& box_mask);

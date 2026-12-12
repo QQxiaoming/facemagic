@@ -11,7 +11,8 @@
 class StyleganexAge : public OnnxBase
 {
 public:
-    StyleganexAge(std::string modelpath, LoggerCallback logger = nullptr, void* user_data = nullptr);
+    StyleganexAge(std::string modelpath, LoggerCallback logger = nullptr, void* user_data = nullptr,
+                  ComputeMode compute_mode = ComputeMode::CPU);
     cv::Mat process(cv::Mat target_img, const std::vector<cv::Point2f> face_landmark_5, float direction);
 
 private:

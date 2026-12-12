@@ -4,11 +4,55 @@
 #import "TemplateStore.h"
 #import "VideoFrameUtilities.h"
 #import "VideoProcessingErrors.h"
+#include "onnxbase.h"
 #include <opencv2/imgproc.hpp>
 #include <stdexcept>
 
 static void releaseTestPixels(void *context, const void *) {
     ++*static_cast<int *>(context);
+}
+
+static bool testComputeModes() {
+    NSString *base64 = @"CAg6QwoMCgF4EgF5IgRSZWx1EglyZWx1X3Rlc3RaEwoBeBIOCgwIARIICgIIAQoCCARiEwoBeRIOCgwIARIICgIIAQoCCARCBAoAEBE=";
+    NSData *model = [[NSData alloc] initWithBase64EncodedString:base64 options:0];
+    NSURL *url = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:
+        [NSString stringWithFormat:@"compute-mode-%@.onnx", NSUUID.UUID.UUIDString]]];
+    NSError *error = nil;
+    if (![model writeToURL:url options:NSDataWritingAtomic error:&error]) {
+        NSLog(@"Cannot create inference fixture: %@", error);
+        return false;
+    }
+    bool passed = true;
+    try {
+        for (auto mode : {OnnxBase::ComputeMode::CPU, OnnxBase::ComputeMode::All,
+                          OnnxBase::ComputeMode::CPUAndGPU}) {
+            OnnxBase session(url.fileSystemRepresentation, nullptr, nullptr, mode);
+            float input[] = {-2, 0, 1, 3};
+            int64_t shape[] = {1, 4};
+            auto tensor = Ort::Value::CreateTensor<float>(session.memory_info_handler, input, 4, shape, 2);
+            Ort::RunOptions options;
+            auto outputs = session.runInferenceWithProgress(options, session.input_names.data(), &tensor, 1,
+                                                             session.output_names.data(), 1);
+            const float *values = outputs.at(0).GetTensorData<float>();
+            if (values[0] != 0 || values[1] != 0 || values[2] != 1 || values[3] != 3) {
+                passed = false;
+            }
+        }
+        try {
+            OnnxBase invalid(url.fileSystemRepresentation, nullptr, nullptr,
+                             static_cast<OnnxBase::ComputeMode>(99));
+            passed = false;
+        } catch (const std::invalid_argument &) {
+        }
+    } catch (const std::exception &exception) {
+        NSLog(@"Compute mode inference failed: %s", exception.what());
+        passed = false;
+    }
+    if (![[NSFileManager defaultManager] removeItemAtURL:url error:&error]) {
+        NSLog(@"Cannot remove inference fixture: %@", error);
+        return false;
+    }
+    return passed;
 }
 
 static bool testVideoWritingFailure() {
@@ -114,6 +158,10 @@ static bool testVideoFrameUtilities() {
 
 int main(void) {
     @autoreleasepool {
+        if (!testComputeModes()) {
+            NSLog(@"Compute mode inference failed");
+            return 1;
+        }
         if (!testVideoWritingFailure()) {
             NSLog(@"Video writing lost the original media interruption error");
             return 1;

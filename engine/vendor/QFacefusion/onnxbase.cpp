@@ -9,7 +9,7 @@ void onnxBaseLogger(OnnxBase* instance, OrtLoggingLevel severity,
     instance->logger(logLevel, category, logid, code_location, message);
 }
 
-OnnxBase::OnnxBase(std::string model_path, LoggerCallback logger, void* user_data) {
+OnnxBase::OnnxBase(std::string model_path, LoggerCallback logger, void* user_data, ComputeMode compute_mode) {
     m_LoggerCallback = logger;
     m_UserData = user_data;
 
@@ -29,8 +29,27 @@ OnnxBase::OnnxBase(std::string model_path, LoggerCallback logger, void* user_dat
         std::cerr << "Error appending CUDA execution provider: " << e.what() << std::endl;
     }
 #endif
-#if defined(COREML_FACEFUSION_BUILD)
-    OrtSessionOptionsAppendExecutionProvider_CoreML(sessionOptions,COREML_FLAG_ENABLE_ON_SUBGRAPH);
+#if defined(IOS_FACEFUSION_BUILD)
+    const char* compute_units = nullptr;
+    switch (compute_mode) {
+        case ComputeMode::CPU: break;
+        case ComputeMode::All: compute_units = "ALL"; break;
+        case ComputeMode::CPUAndGPU: compute_units = "CPUAndGPU"; break;
+        default: throw std::invalid_argument("Invalid compute mode");
+    }
+    if (compute_units) {
+        std::unordered_map<std::string, std::string> options{
+            {"MLComputeUnits", compute_units},
+            {"ModelFormat", "MLProgram"}
+        };
+        sessionOptions.AppendExecutionProvider("CoreML", options);
+    }
+#elif defined(COREML_FACEFUSION_BUILD)
+    Ort::ThrowOnError(OrtSessionOptionsAppendExecutionProvider_CoreML(sessionOptions, COREML_FLAG_ENABLE_ON_SUBGRAPH));
+#else
+    if (compute_mode != ComputeMode::CPU) {
+        throw std::invalid_argument("Core ML is only available in the iOS build");
+    }
 #endif
 
     // Use maximum graph optimization to enable more fusions which may reduce memcpy
