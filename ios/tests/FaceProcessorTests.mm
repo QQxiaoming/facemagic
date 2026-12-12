@@ -6,6 +6,7 @@
 #import "VideoProcessingErrors.h"
 #include "onnxbase.h"
 #include <opencv2/imgproc.hpp>
+#include <atomic>
 #include <stdexcept>
 
 static void releaseTestPixels(void *context, const void *) {
@@ -70,6 +71,55 @@ static bool testVideoWritingFailure() {
         VideoWritingFailure(interruption, audioFailure) == interruption &&
         VideoWritingFailure(videoFailure, nil) == videoFailure &&
         VideoWritingFailure(nil, nil) == nil;
+}
+
+static bool testVideoCancellationWait(bool finalization) {
+    dispatch_group_t worker = dispatch_group_create();
+    dispatch_semaphore_t finished = dispatch_semaphore_create(0);
+    dispatch_semaphore_t stop = dispatch_semaphore_create(0);
+    std::atomic<bool> workerExited{false};
+    auto *workerExitFlag = &workerExited;
+    __block BOOL releasedByCancellation = NO;
+    dispatch_group_async(worker, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        releasedByCancellation = dispatch_semaphore_wait(stop,
+            dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC)) == 0;
+        [NSThread sleepForTimeInterval:0.1];
+        workerExitFlag->store(true);
+        dispatch_semaphore_signal(finished);
+    });
+    __block int checks = 0;
+    __block int cancellations = 0;
+    BOOL cancelled = WaitForVideoCompletion(^long(dispatch_time_t timeout) {
+        return finalization ? dispatch_semaphore_wait(finished, timeout) : dispatch_group_wait(worker, timeout);
+    }, ^BOOL {
+        return ++checks >= 2;
+    }, ^{
+        ++cancellations;
+        dispatch_semaphore_signal(stop);
+    });
+    bool waitedForCleanup = workerExited.load();
+    dispatch_group_wait(worker, DISPATCH_TIME_FOREVER);
+    return cancelled && cancellations == 1 && waitedForCleanup && releasedByCancellation;
+}
+
+static bool testVideoCompletionWithoutCancellation() {
+    dispatch_group_t worker = dispatch_group_create();
+    dispatch_semaphore_t finished = dispatch_semaphore_create(0);
+    dispatch_semaphore_signal(finished);
+    __block BOOL cancelCalled = NO;
+    BOOL audioCancelled = WaitForVideoCompletion(^long(dispatch_time_t timeout) {
+        return dispatch_group_wait(worker, timeout);
+    }, nil, ^{
+        cancelCalled = YES;
+    });
+    BOOL finalizationCancelled = WaitForVideoCompletion(^long(dispatch_time_t timeout) {
+        return dispatch_semaphore_wait(finished, timeout);
+    }, ^BOOL {
+        return NO;
+    }, ^{
+        cancelCalled = YES;
+    });
+    return !audioCancelled && !finalizationCancelled && !cancelCalled;
 }
 
 static bool testAbandonedVideoFrameCleanup(NSURL *directory) {
@@ -164,6 +214,11 @@ int main(void) {
         }
         if (!testVideoWritingFailure()) {
             NSLog(@"Video writing lost the original media interruption error");
+            return 1;
+        }
+        if (!testVideoCancellationWait(false) || !testVideoCancellationWait(true) ||
+            !testVideoCompletionWithoutCancellation()) {
+            NSLog(@"Video cancellation did not stop a pending task or wait for cleanup");
             return 1;
         }
         if (!testVideoFrameUtilities()) {

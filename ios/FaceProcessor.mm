@@ -298,13 +298,22 @@ static NSError *WriteVideoFramesOnce(AVAsset *asset, AVAssetTrack *audioTrack, c
                 ScopedCFRef<CMSampleBufferRef> audioSample([audioOutput copyNextSampleBuffer]);
                 while (audioSample.get()) {
                     @autoreleasepool {
+                    if (shouldCancel && shouldCancel()) {
+                        audioFailure = ProcessingCancelledError();
+                        break;
+                    }
                     double audioTime = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(audioSample.get()));
                     if (!std::isfinite(audioTime)) {
                         audioFailure = ProcessingError(@"无法读取音频时间戳。");
                         break;
                     }
-                    while (!audioInput.readyForMoreMediaData && writer.status == AVAssetWriterStatusWriting) {
+                    while (!audioInput.readyForMoreMediaData && writer.status == AVAssetWriterStatusWriting &&
+                           !(shouldCancel && shouldCancel())) {
                         [NSThread sleepForTimeInterval:0.005];
+                    }
+                    if (shouldCancel && shouldCancel()) {
+                        audioFailure = ProcessingCancelledError();
+                        break;
                     }
                     if (writer.status != AVAssetWriterStatusWriting ||
                         ![audioInput appendSampleBuffer:audioSample.get()]) {
@@ -321,6 +330,7 @@ static NSError *WriteVideoFramesOnce(AVAsset *asset, AVAssetTrack *audioTrack, c
                 }
                 if (audioFailure) {
                     audioPacing->cancel();
+                    [audioReader cancelReading];
                     [writer cancelWriting];
                 } else if (writer.status == AVAssetWriterStatusWriting) {
                     [audioInput markAsFinished];
@@ -401,7 +411,14 @@ static NSError *WriteVideoFramesOnce(AVAsset *asset, AVAssetTrack *audioTrack, c
         if (writer.status == AVAssetWriterStatusWriting) [videoInput markAsFinished];
         audioPacing->finishVideo();
     }
-    dispatch_group_wait(audioGroup, DISPATCH_TIME_FOREVER);
+    BOOL cancelled = WaitForVideoCompletion(^long(dispatch_time_t timeout) {
+        return dispatch_group_wait(audioGroup, timeout);
+    }, shouldCancel, ^{
+        audioPacing->cancel();
+        [audioReader cancelReading];
+        [writer cancelWriting];
+    });
+    if (cancelled || IsProcessingCancelled(audioFailure)) failure = ProcessingCancelledError();
     if (IsProcessingCancelled(failure)) return failure;
     failure = VideoWritingFailure(failure, audioFailure);
     if (!failure && audioReader.status == AVAssetReaderStatusFailed) {
@@ -420,8 +437,12 @@ static NSError *WriteVideoFramesOnce(AVAsset *asset, AVAssetTrack *audioTrack, c
     [writer finishWritingWithCompletionHandler:^{
         dispatch_semaphore_signal(finished);
     }];
-    dispatch_semaphore_wait(finished, DISPATCH_TIME_FOREVER);
-    if (shouldCancel && shouldCancel()) return ProcessingCancelledError();
+    cancelled = WaitForVideoCompletion(^long(dispatch_time_t timeout) {
+        return dispatch_semaphore_wait(finished, timeout);
+    }, shouldCancel, ^{
+        [writer cancelWriting];
+    });
+    if (cancelled) return ProcessingCancelledError();
     if (writer.status != AVAssetWriterStatusCompleted) {
         return writer.error ?: ProcessingError(@"无法完成结果视频。");
     }

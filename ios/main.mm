@@ -41,6 +41,7 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
 - (instancetype)initWithTitle:(NSString *)title detail:(NSString *)detail symbol:(NSString *)symbol;
 - (void)setPhoto:(UIImage *)photo;
 - (void)setVideoURL:(NSURL *)url;
+- (void)setVideoPreviewActive:(BOOL)active;
 @end
 
 @implementation PhotoCard {
@@ -48,6 +49,8 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     UIImageView *_photoView;
     UIView *_placeholder;
     UIView *_preview;
+    NSURL *_selectedVideoURL;
+    BOOL _videoPreviewActive;
     AVQueuePlayer *_videoPlayer;
     AVPlayerLooper *_videoLooper;
     AVPlayerLayer *_videoLayer;
@@ -149,6 +152,7 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
 
 - (void)setPhoto:(UIImage *)photo {
     [self stopVideoPreview];
+    _selectedVideoURL = nil;
     _photoView.image = photo;
     _photoView.hidden = NO;
     _placeholder.hidden = photo != nil;
@@ -158,10 +162,29 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
 
 - (void)setVideoURL:(NSURL *)url {
     [self stopVideoPreview];
-    _photoView.image = nil;
-    _photoView.hidden = YES;
+    _selectedVideoURL = url;
+    _photoView.image = [UIImage systemImageNamed:@"video.fill"];
+    _photoView.tintColor = UIColor.systemIndigoColor;
+    _photoView.hidden = NO;
     _placeholder.hidden = YES;
-    AVPlayerItem *item = [AVPlayerItem playerItemWithURL:url];
+    self.accessibilityLabel = _photoTitle;
+    self.accessibilityValue = @"已选择视频";
+    [self updateVideoPreview];
+}
+
+- (void)setVideoPreviewActive:(BOOL)active {
+    _videoPreviewActive = active;
+    [self updateVideoPreview];
+}
+
+- (void)updateVideoPreview {
+    if (!_videoPreviewActive || !_selectedVideoURL) {
+        [self stopVideoPreview];
+        return;
+    }
+    if (_videoPlayer) return;
+    _photoView.hidden = YES;
+    AVPlayerItem *item = [AVPlayerItem playerItemWithURL:_selectedVideoURL];
     _videoPlayer = [AVQueuePlayer queuePlayerWithItems:@[]];
     _videoPlayer.muted = YES;
     _videoLooper = [AVPlayerLooper playerLooperWithPlayer:_videoPlayer templateItem:item];
@@ -170,7 +193,6 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     _videoLayer.frame = _preview.bounds;
     [_preview.layer insertSublayer:_videoLayer atIndex:0];
     [_videoPlayer play];
-    self.accessibilityLabel = _photoTitle;
     self.accessibilityValue = @"已选择视频，正在静音预览";
 }
 
@@ -181,10 +203,17 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
 
 - (void)stopVideoPreview {
     [_videoPlayer pause];
+    [_videoLooper disableLooping];
+    [_videoPlayer removeAllItems];
+    _videoLayer.player = nil;
     [_videoLayer removeFromSuperlayer];
     _videoLayer = nil;
     _videoLooper = nil;
     _videoPlayer = nil;
+    if (_selectedVideoURL) {
+        _photoView.hidden = NO;
+        self.accessibilityValue = @"已选择视频";
+    }
 }
 
 - (void)setHighlighted:(BOOL)highlighted {
@@ -359,6 +388,7 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     UIProgressView *_progressView;
     UILabel *_progressLabel;
     BOOL _processingMedia;
+    BOOL _inputPageVisible;
     BOOL _cancelRequested;
     BOOL _videoPreviewUpdateScheduled;
     UIImage *_pendingVideoPreviewFrame;
@@ -648,7 +678,27 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     [self updatePhotoLayout];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(applicationDidBecomeActive:)
                                                  name:UIApplicationDidBecomeActiveNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(applicationWillResignActive:)
+                                                 name:UIApplicationWillResignActiveNotification object:nil];
     [self refreshModels];
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    _inputPageVisible = YES;
+    [self updateTargetVideoPreview];
+}
+
+- (void)viewWillDisappear:(BOOL)animated {
+    [super viewWillDisappear:animated];
+    _inputPageVisible = NO;
+    [self updateTargetVideoPreview];
+}
+
+- (void)updateTargetVideoPreview {
+    [_targetCard setVideoPreviewActive:_inputPageVisible && !_processingMedia &&
+        self.tabBarController.selectedViewController == self.navigationController &&
+        UIApplication.sharedApplication.applicationState == UIApplicationStateActive];
 }
 
 - (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
@@ -689,6 +739,7 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
 }
 
 - (void)updateControls {
+    [self updateTargetVideoPreview];
     _sourceCard.enabled = !_busy;
     _targetCard.enabled = !_busy;
     _modelButton.enabled = !_busy;
@@ -956,7 +1007,12 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
 }
 
 - (void)applicationDidBecomeActive:(NSNotification *)notification {
+    [self updateTargetVideoPreview];
     [self refreshModels];
+}
+
+- (void)applicationWillResignActive:(NSNotification *)notification {
+    [_targetCard setVideoPreviewActive:NO];
 }
 
 - (void)refreshModels {
@@ -991,6 +1047,7 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
         _pendingProgressValue = 0;
     }
     _processingMedia = YES;
+    [self updateTargetVideoPreview];
     _progressView.progress = 0;
     _progressView.hidden = NO;
     _progressLabel.hidden = NO;
@@ -1063,10 +1120,11 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
                     ((result || resultVideoURL) ? @"处理完成。" :
                     (error.localizedDescription ?: @"处理失败。"));
                 if (!cancelled) self->_videoPreviewStatusLabel.text = @"显示最新完成融合的画面。停止处理将放弃本次视频结果。";
-                [self refreshModels];
                 if (result || resultVideoURL) {
                     self.tabBarController.selectedIndex = 1;
-                } else {
+                }
+                [self refreshModels];
+                if (!result && !resultVideoURL) {
                     self->_emptyResultLabel.text = self->_status.text;
                 }
                 UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, self->_status.text);
