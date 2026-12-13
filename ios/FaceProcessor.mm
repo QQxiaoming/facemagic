@@ -671,6 +671,7 @@ static NSError *WriteVideoFrames(AVAsset *asset, AVAssetTrack *audioTrack, const
         auto engine = std::make_unique<FaceFusion>(modelURL.fileSystemRepresentation, nullptr, nullptr,
                                                    EngineComputeMode(computeMode));
         engine->setReleaseModelsAfterSwap(false);
+        engine->setLowMemoryVideoMode(NSProcessInfo.processInfo.physicalMemory <= 4ULL * 1024 * 1024 * 1024);
         if (engine->setSource(sourceImage) != 0) {
             if (error) *error = ProcessingError(@"源人脸照片中未检测到人脸。");
             return nil;

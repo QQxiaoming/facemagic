@@ -38,6 +38,41 @@ static bool testComputeModes() {
             if (values[0] != 0 || values[1] != 0 || values[2] != 1 || values[3] != 3) {
                 passed = false;
             }
+            if (mode == OnnxBase::ComputeMode::CPU) {
+                std::atomic<int> starts{0}, completions{0}, intermediate{0};
+                dispatch_semaphore_t monitorStarted = dispatch_semaphore_create(0);
+                session.setProgressCallback([&](float value, const std::string &, void *) {
+                    if (value == 0.0f) {
+                        int start = ++starts;
+                        if (start == 1) [NSThread sleepForTimeInterval:0.3];
+                        if (start == 2 && dispatch_semaphore_wait(monitorStarted,
+                                dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC)) != 0) {
+                            intermediate = -100;
+                        }
+                    } else if (value == 1.0f) {
+                        ++completions;
+                    } else {
+                        ++intermediate;
+                        dispatch_semaphore_signal(monitorStarted);
+                    }
+                });
+                session.runInferenceWithProgress(options, session.input_names.data(), &tensor, 1,
+                                                  session.output_names.data(), 1);
+                session.runInferenceWithProgress(options, session.input_names.data(), &tensor, 1,
+                                                  session.output_names.data(), 1);
+                int64_t badShape[] = {1, 3};
+                auto badTensor = Ort::Value::CreateTensor<float>(session.memory_info_handler, input, 3, badShape, 2);
+                try {
+                    session.runInferenceWithProgress(options, session.input_names.data(), &badTensor, 1,
+                                                      session.output_names.data(), 1);
+                    passed = false;
+                } catch (const Ort::Exception &) {
+                }
+                session.setProgressCallback(nullptr);
+                session.runInferenceWithProgress(options, session.input_names.data(), &tensor, 1,
+                                                  session.output_names.data(), 1);
+                if (starts != 3 || completions != 2 || intermediate < 1) passed = false;
+            }
         }
         try {
             OnnxBase invalid(url.fileSystemRepresentation, nullptr, nullptr,
