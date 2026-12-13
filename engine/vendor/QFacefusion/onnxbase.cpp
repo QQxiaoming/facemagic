@@ -1,5 +1,6 @@
 #include "onnxbase.h"
-#include <atomic>
+#include <condition_variable>
+#include <mutex>
 
 using namespace Ort;
 
@@ -97,11 +98,16 @@ std::vector<Ort::Value> OnnxBase::runInferenceWithProgress(Ort::RunOptions& runO
     
     // 如果设置了进度回调，启动进度监控线程
     std::thread progress_thread;
-    std::atomic<bool> inference_finished{false};
+    bool inference_finished = false;
+    std::mutex progress_mutex;
+    std::condition_variable progress_condition;
     
     if (m_ProgressCallback && m_average_time > 0.1) {  // 只对预估时间大于0.1秒的推理启用进度监控
-        progress_thread = std::thread([this, start_time, &inference_finished]() {
+        progress_thread = std::thread([this, start_time, &inference_finished,
+                                       &progress_mutex, &progress_condition]() {
+            std::unique_lock<std::mutex> lock(progress_mutex);
             while (!inference_finished) {
+                lock.unlock();
                 auto current_time = std::chrono::steady_clock::now();
                 auto elapsed = std::chrono::duration<double>(current_time - start_time).count();
                 float progress = std::min(0.95f, static_cast<float>(elapsed / m_average_time));  // 最大显示95%
@@ -113,10 +119,20 @@ std::vector<Ort::Value> OnnxBase::runInferenceWithProgress(Ort::RunOptions& runO
                 
                 m_ProgressCallback(progress, msg.str(), m_ProgressUserData);
                 
-                std::this_thread::sleep_for(std::chrono::milliseconds(100));  // 每100ms更新一次进度
+                lock.lock();
+                progress_condition.wait_for(lock, std::chrono::milliseconds(100),
+                                            [&inference_finished] { return inference_finished; });
             }
         });
     }
+    auto stopProgress = [&]() {
+        {
+            std::lock_guard<std::mutex> lock(progress_mutex);
+            inference_finished = true;
+        }
+        progress_condition.notify_one();
+        if (progress_thread.joinable()) progress_thread.join();
+    };
     
     // 执行推理
     std::vector<Ort::Value> result;
@@ -128,10 +144,7 @@ std::vector<Ort::Value> OnnxBase::runInferenceWithProgress(Ort::RunOptions& runO
         result = this->ort_session->Run(runOptions, input_names, input, input_count, output_names, output_count);
         
         // 标记推理完成，停止进度监控线程
-        inference_finished = true;
-        if (progress_thread.joinable()) {
-            progress_thread.join();
-        }
+        stopProgress();
         
         if (m_ProgressCallback) {
             m_ProgressCallback(1.0f, "推理完成", m_ProgressUserData);
@@ -139,10 +152,7 @@ std::vector<Ort::Value> OnnxBase::runInferenceWithProgress(Ort::RunOptions& runO
         
     } catch (...) {
         // 发生异常时也要停止进度监控线程
-        inference_finished = true;
-        if (progress_thread.joinable()) {
-            progress_thread.join();
-        }
+        stopProgress();
         throw;  // 重新抛出异常
     }
     

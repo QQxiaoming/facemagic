@@ -24,6 +24,9 @@ public:
     void setReleaseModelsAfterSwap(bool release) {
         m_releaseModelsAfterSwap = release;
     }
+    void setLowMemoryVideoMode(bool enabled) {
+        m_lowMemoryVideoMode = enabled;
+    }
     int setReference(const cv::Mat &reference_img, uint32_t id = 0);
     void clearReference(void);
     int runSwap(const cv::Mat &target_img, 
@@ -82,21 +85,21 @@ private:
     public:
         Lazy(std::string path, OnnxBase::LoggerCallback logger = nullptr, 
             void* user_data = nullptr, OnnxBase::ProgressCallback callback = nullptr,
-            OnnxBase::ComputeMode compute_mode = OnnxBase::ComputeMode::CPU) : instance(nullptr) {
+            OnnxBase::ComputeMode compute_mode = OnnxBase::ComputeMode::CPU,
+            const std::function<void(uint64_t)> *progress = nullptr) : instance(nullptr) {
             this->path = path;
             this->logger = logger;
             this->m_UserData = user_data;
             this->m_pcb = callback;
             this->compute_mode = compute_mode;
+            this->progress = progress;
         }
 
         T* getInstance(void) {
             if (!instance) {
                 instance = std::make_unique<T>(this->path, this->logger, this->m_UserData, this->compute_mode);
-                if (this->m_pcb) {
-                    instance->setProgressCallback(this->m_pcb, nullptr);
-                }
             }
+            instance->setProgressCallback(progress && *progress ? m_pcb : nullptr, nullptr);
             return instance.get();
         }
 
@@ -115,6 +118,7 @@ private:
         void* m_UserData = nullptr;
         OnnxBase::ProgressCallback m_pcb = nullptr;
         OnnxBase::ComputeMode compute_mode;
+        const std::function<void(uint64_t)> *progress;
     };
     
     uint32_t m_progress_start = 0;
@@ -133,6 +137,7 @@ private:
 
     bool m_source = false;
     bool m_releaseModelsAfterSwap = true;
+    bool m_lowMemoryVideoMode = false;
     std::vector<std::vector<float>> m_source_face_embedding_arr;
     std::vector<std::vector<float>> m_reference_face_embedding_arr;
 

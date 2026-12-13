@@ -33,13 +33,13 @@ FaceFusion::FaceFusion(const std::string &model_path, OnnxBase::LoggerCallback l
 		}
 	)
 	, m_model_path(model_path)
-	, m_detect_face_net(m_model_path+"/yoloface_8n.onnx",logger, user_data, m_pCb, compute_mode)
-	, m_detect_68landmarks_net(m_model_path+"/2dfan4.onnx",logger, user_data, m_pCb, compute_mode)
-	, m_face_embedding_net(m_model_path+"/arcface_w600k_r50.onnx",logger, user_data, m_pCb, compute_mode)
-	, m_face_classifier_net(m_model_path+"/fairface.onnx",logger, user_data, m_pCb, compute_mode)
-	, m_swap_face_net(m_model_path+"/"+INSWAPPER_NAME,logger, user_data, m_pCb, compute_mode)
-	, m_enhance_face_net(m_model_path+"/gfpgan_1.4.onnx",logger, user_data, m_pCb, compute_mode)
-	, m_styleganexage_net(m_model_path+"/styleganex_age.onnx",logger, user_data, m_pCb, compute_mode) {
+	, m_detect_face_net(m_model_path+"/yoloface_8n.onnx",logger, user_data, m_pCb, compute_mode, &m_progress)
+	, m_detect_68landmarks_net(m_model_path+"/2dfan4.onnx",logger, user_data, m_pCb, compute_mode, &m_progress)
+	, m_face_embedding_net(m_model_path+"/arcface_w600k_r50.onnx",logger, user_data, m_pCb, compute_mode, &m_progress)
+	, m_face_classifier_net(m_model_path+"/fairface.onnx",logger, user_data, m_pCb, compute_mode, &m_progress)
+	, m_swap_face_net(m_model_path+"/"+INSWAPPER_NAME,logger, user_data, m_pCb, compute_mode, &m_progress)
+	, m_enhance_face_net(m_model_path+"/gfpgan_1.4.onnx",logger, user_data, m_pCb, compute_mode, &m_progress)
+	, m_styleganexage_net(m_model_path+"/styleganex_age.onnx",logger, user_data, m_pCb, compute_mode, &m_progress) {
 }
 
 FaceFusion::~FaceFusion() {
@@ -111,11 +111,9 @@ int FaceFusion::runSwap(const cv::Mat &source_img, const cv::Mat &target_img, cv
         return -1;
     }
 
-	if(progress){
-		m_progress_start = 0;
-    	m_progress_end = 0;
-        m_progress = progress;
-	}
+	m_progress_start = 0;
+	m_progress_end = 0;
+	m_progress = progress;
 
 	vector<Bbox> boxes;
     DO_PROGRESS(1,4);
@@ -224,13 +222,16 @@ int FaceFusion::setSource(const cv::Mat &source_img, uint32_t id) {
     }
 	vector<Bbox> boxes;
     m_detect_face_net->detect(source_img, boxes);
+	if (m_lowMemoryVideoMode) m_detect_face_net.reset();
 	if(boxes.empty()) {
 		return -1;
 	}
 	int position = 0; ////一张图片里可能有多个人脸，这里只考虑1个人脸的情况
 	vector<Point2f> face_landmark_5of68;
     m_detect_68landmarks_net->detect(source_img, boxes[position], face_landmark_5of68);
+	if (m_lowMemoryVideoMode) m_detect_68landmarks_net.reset();
     vector<float> source_face_embedding = m_face_embedding_net->detect(source_img, face_landmark_5of68);
+	if (m_lowMemoryVideoMode) m_face_embedding_net.reset();
 	if(m_source_face_embedding_arr.size() == id) {
 		m_source_face_embedding_arr.push_back(source_face_embedding);
 	} else {
@@ -285,16 +286,15 @@ int FaceFusion::runSwap(const cv::Mat &target_img, cv::Mat &output_img,
         return -1;
     }
 
-    if(progress){
-        m_progress_start = 0;
-        m_progress_end = 0;
-        m_progress = progress;
-    }
+    m_progress_start = 0;
+    m_progress_end = 0;
+    m_progress = progress;
 
 
     DO_PROGRESS(0,10);
 	vector<Bbox> boxes;
     m_detect_face_net->detect(target_img, boxes);
+	if (m_lowMemoryVideoMode) m_detect_face_net.reset();
 	if(boxes.empty()) {
 		return -1;
 	}
@@ -395,11 +395,14 @@ int FaceFusion::runSwap(const cv::Mat &target_img, cv::Mat &output_img,
 		if(id <= boxes.size()) position = id;
 		vector<Point2f> target_landmark_5;
 		m_detect_68landmarks_net->detect(target_img, boxes[position], target_landmark_5);
+		if (m_lowMemoryVideoMode) m_detect_68landmarks_net.reset();
 
         DO_PROGRESS(20,80);
         Mat swapimg = m_swap_face_net->process(target_img, m_source_face_embedding_arr[0], target_landmark_5);
+		if (m_lowMemoryVideoMode) m_swap_face_net.reset();
 		DO_PROGRESS(80,100);
 		output_img = m_enhance_face_net->process(swapimg, target_landmark_5);
+		if (m_lowMemoryVideoMode) m_enhance_face_net.reset();
 		DO_PROGRESS(100,100);
 	}
 
