@@ -452,12 +452,15 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     UIScrollView *_inputScrollView;
     UIStackView *_photoStack;
     UIStackView *_workspace;
+    UIStackView *_mediaColumn;
+    GlassPanel *_controlsPanel;
     UIStackView *_resultSection;
     NSLayoutConstraint *_inputMaxWidth;
     NSLayoutConstraint *_resultMaxWidth;
-    NSLayoutConstraint *_mediaColumnWidth;
+    NSLayoutConstraint *_consoleWidth;
     NSLayoutConstraint *_resultPreviewWidth;
     NSLayoutConstraint *_resultHeight;
+    NSLayoutConstraint *_videoPreviewHeight;
     BOOL _expandedLayout;
     GlassPanel *_modelPanel;
     UILabel *_emptyResultLabel;
@@ -547,9 +550,9 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     UIStackView *mediaColumn = [UIStackView new];
     mediaColumn.axis = UILayoutConstraintAxisVertical;
     mediaColumn.spacing = 12;
-    [_workspace addArrangedSubview:mediaColumn];
-    _mediaColumnWidth = [mediaColumn.widthAnchor constraintEqualToAnchor:_workspace.widthAnchor multiplier:0.60];
+    _mediaColumn = mediaColumn;
     GlassPanel *controlsPanel = [GlassPanel new];
+    _controlsPanel = controlsPanel;
     UIStackView *controls = [UIStackView new];
     controls.axis = UILayoutConstraintAxisVertical;
     controls.spacing = 12;
@@ -561,8 +564,10 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
         [controls.leadingAnchor constraintEqualToAnchor:controlsPanel.contentView.leadingAnchor constant:18],
         [controls.trailingAnchor constraintEqualToAnchor:controlsPanel.contentView.trailingAnchor constant:-18]
     ]];
+    [_workspace addArrangedSubview:mediaColumn];
     [_workspace addArrangedSubview:controlsPanel];
-    [mediaColumn addArrangedSubview:[self label:@"媒体工作区" style:UIFontTextStyleHeadline color:UIColor.labelColor]];
+    _consoleWidth = [controlsPanel.widthAnchor constraintEqualToAnchor:_workspace.widthAnchor multiplier:0.30];
+    [mediaColumn addArrangedSubview:[self label:@"输入选择" style:UIFontTextStyleHeadline color:UIColor.labelColor]];
     [controls addArrangedSubview:[self label:@"融合控制台" style:UIFontTextStyleHeadline color:UIColor.labelColor]];
 
     _photoStack = [UIStackView new];
@@ -660,7 +665,6 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     _progressLabel.hidden = YES;
     [controls addArrangedSubview:_progressLabel];
     _videoPreviewPanel = [GlassPanel new];
-    _videoPreviewPanel.hidden = YES;
     UIStackView *videoPreviewStack = [UIStackView new];
     videoPreviewStack.axis = UILayoutConstraintAxisVertical;
     videoPreviewStack.spacing = 10;
@@ -675,19 +679,21 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
         [videoPreviewStack.leadingAnchor constraintEqualToAnchor:_videoPreviewPanel.contentView.leadingAnchor constant:14],
         [videoPreviewStack.trailingAnchor constraintEqualToAnchor:_videoPreviewPanel.contentView.trailingAnchor constant:-14]
     ]];
-    [videoPreviewStack addArrangedSubview:[self label:@"视频融合实时预览"
+    [videoPreviewStack addArrangedSubview:[self label:@"预览窗口"
         style:UIFontTextStyleHeadline color:UIColor.labelColor]];
     _videoPreviewView = [UIImageView new];
     _videoPreviewView.backgroundColor = UIColor.blackColor;
     _videoPreviewView.contentMode = UIViewContentModeScaleAspectFit;
+    _videoPreviewView.tintColor = UIColor.secondaryLabelColor;
     _videoPreviewView.translatesAutoresizingMaskIntoConstraints = NO;
     _videoPreviewView.clipsToBounds = YES;
     _videoPreviewView.layer.cornerRadius = 12;
     _videoPreviewView.isAccessibilityElement = YES;
-    _videoPreviewView.accessibilityLabel = @"视频融合最新画面预览";
-    [_videoPreviewView.heightAnchor constraintEqualToConstant:220].active = YES;
+    _videoPreviewView.accessibilityLabel = @"输入媒体或融合结果预览";
+    _videoPreviewHeight = [_videoPreviewView.heightAnchor constraintEqualToConstant:220];
+    _videoPreviewHeight.active = YES;
     [videoPreviewStack addArrangedSubview:_videoPreviewView];
-    _videoPreviewStatusLabel = [self label:@"显示最新完成融合的画面。停止处理将放弃本次视频结果。"
+    _videoPreviewStatusLabel = [self label:@"照片融合完成后显示结果；视频融合时显示实时结果帧。"
         style:UIFontTextStyleFootnote color:UIColor.secondaryLabelColor];
     [videoPreviewStack addArrangedSubview:_videoPreviewStatusLabel];
     _cancelProcessingButton = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -702,8 +708,12 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     _cancelProcessingButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
     [_cancelProcessingButton addTarget:self action:@selector(cancelVideoProcessing)
                       forControlEvents:UIControlEventTouchUpInside];
+    _cancelProcessingButton.hidden = YES;
     [videoPreviewStack addArrangedSubview:_cancelProcessingButton];
-    [controls addArrangedSubview:_videoPreviewPanel];
+    [mediaColumn addArrangedSubview:_videoPreviewPanel];
+    UIView *controlsSpacer = [UIView new];
+    [controlsSpacer setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisVertical];
+    [controls addArrangedSubview:controlsSpacer];
     [controls setCustomSpacing:8 afterView:_processButton];
 
     UIScrollView *resultScroll = [UIScrollView new];
@@ -717,7 +727,7 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     resultStack.translatesAutoresizingMaskIntoConstraints = NO;
     [resultScroll addSubview:resultStack];
     NSLayoutConstraint *resultWidth = [resultStack.widthAnchor constraintEqualToAnchor:resultScroll.frameLayoutGuide.widthAnchor constant:-40];
-    resultWidth.priority = UILayoutPriorityDefaultHigh;
+    resultWidth.priority = UILayoutPriorityRequired - 1;
     [NSLayoutConstraint activateConstraints:@[
         [resultScroll.topAnchor constraintEqualToAnchor:self.resultController.view.safeAreaLayoutGuide.topAnchor],
         [resultScroll.bottomAnchor constraintEqualToAnchor:self.resultController.view.safeAreaLayoutGuide.bottomAnchor],
@@ -883,15 +893,25 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     if (_photoStack.axis != photoAxis) _photoStack.axis = photoAxis;
     if (_expandedLayout == expanded) return;
     _expandedLayout = expanded;
-    _mediaColumnWidth.active = expanded;
+    _consoleWidth.active = expanded;
     _resultPreviewWidth.active = expanded;
     _workspace.axis = expanded ? UILayoutConstraintAxisHorizontal : UILayoutConstraintAxisVertical;
-    _workspace.alignment = expanded ? UIStackViewAlignmentTop : UIStackViewAlignmentFill;
+    _workspace.alignment = UIStackViewAlignmentFill;
+    [_workspace removeArrangedSubview:_mediaColumn];
+    [_workspace removeArrangedSubview:_controlsPanel];
+    if (expanded) {
+        [_workspace insertArrangedSubview:_controlsPanel atIndex:0];
+        [_workspace insertArrangedSubview:_mediaColumn atIndex:1];
+    } else {
+        [_workspace insertArrangedSubview:_mediaColumn atIndex:0];
+        [_workspace insertArrangedSubview:_controlsPanel atIndex:1];
+    }
     _resultSection.axis = expanded ? UILayoutConstraintAxisHorizontal : UILayoutConstraintAxisVertical;
     _resultSection.alignment = expanded ? UIStackViewAlignmentTop : UIStackViewAlignmentFill;
     _inputMaxWidth.constant = expanded ? 1280 : 640;
     _resultMaxWidth.constant = expanded ? 1280 : 640;
     _resultHeight.constant = expanded ? 420 : 260;
+    _videoPreviewHeight.constant = expanded ? 300 : 220;
     [_sourceCard setExpandedLayout:expanded];
     [_targetCard setExpandedLayout:expanded];
     self.navigationItem.largeTitleDisplayMode = expanded ? UINavigationItemLargeTitleDisplayModeNever : UINavigationItemLargeTitleDisplayModeAutomatic;
@@ -909,7 +929,8 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     _computeModeControl.enabled = !_busy;
     BOOL hasResult = _result || _resultVideoURL;
     _processButton.enabled = !_busy && _source && (_target || _targetVideoURL) && _modelsReady;
-    _cancelProcessingButton.enabled = _processingMedia && !_cancelRequested;
+    _cancelProcessingButton.hidden = !_processingMedia || !_targetVideoURL;
+    _cancelProcessingButton.enabled = _processingMedia && _targetVideoURL && !_cancelRequested;
     _previewButton.enabled = !_busy && hasResult;
     _shareButton.enabled = !_busy && hasResult;
     _saveButton.enabled = !_busy && hasResult;
@@ -931,7 +952,7 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
 }
 
 - (void)cancelVideoProcessing {
-    if (!_processingMedia || _videoPreviewPanel.hidden || _cancelRequested) return;
+    if (!_processingMedia || !_targetVideoURL || _cancelRequested) return;
     @synchronized (self) {
         _cancelRequested = YES;
     }
@@ -957,7 +978,7 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
             strongSelf->_pendingVideoPreviewFrame = nil;
             strongSelf->_videoPreviewUpdateScheduled = NO;
         }
-        if (strongSelf->_processingMedia && !strongSelf->_videoPreviewPanel.hidden) {
+        if (strongSelf->_processingMedia) {
             strongSelf->_videoPreviewView.image = latestFrame;
             if (!strongSelf->_cancelRequested) {
                 strongSelf->_videoPreviewStatusLabel.text = @"正在显示最新完成融合的画面。停止处理将放弃本次视频结果。";
@@ -1042,13 +1063,35 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     [self clearResult];
     _status.text = @"照片和模型仅在此设备上处理。";
 }
+- (void)updateInputPreview {
+    if (_processingMedia) return;
+    if (_result) {
+        _videoPreviewView.image = _result;
+        _videoPreviewStatusLabel.text = @"最近一次融合结果预览。";
+    } else if (_resultVideoURL) {
+        _videoPreviewStatusLabel.text = @"视频融合最新画面；完整结果可在“结果”页面预览。";
+    } else if (_targetVideoURL) {
+        _videoPreviewStatusLabel.text = _videoPreviewView.image
+            ? @"视频融合的最新结果帧预览。"
+            : @"开始视频融合后，此处显示最新结果帧。";
+    } else if (_target) {
+        _videoPreviewView.image = nil;
+        _videoPreviewStatusLabel.text = @"照片融合完成后，此处显示结果。";
+    } else {
+        _videoPreviewView.image = nil;
+        _videoPreviewStatusLabel.text = @"照片融合完成后显示结果；视频融合时显示实时结果帧。";
+    }
+}
+
 - (void)clearResult {
     if (_resultVideoURL) [[NSFileManager defaultManager] removeItemAtURL:_resultVideoURL error:nil];
     _resultVideoURL = nil;
     _result = nil;
+    _videoPreviewView.image = nil;
     _resultView.image = nil;
     [_resultBackdropView setImage:nil];
     _resultBackdropView.hidden = YES;
+    [self updateInputPreview];
 }
 
 - (void)selectTarget {
@@ -1216,9 +1259,9 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     _progressView.progress = 0;
     _progressView.hidden = NO;
     _progressLabel.hidden = NO;
-    _videoPreviewPanel.hidden = !video;
     _videoPreviewView.image = nil;
-    _videoPreviewStatusLabel.text = @"正在准备首帧预览；停止处理将放弃本次视频结果。";
+    _videoPreviewStatusLabel.text = video ? @"正在准备首帧预览；停止处理将放弃本次视频结果。" :
+        @"正在融合照片；完成后显示结果。";
     _cancelProcessingButton.enabled = video;
     if (video) {
         [self.view layoutIfNeeded];
@@ -1268,8 +1311,6 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
                 self->_processingMedia = NO;
                 self->_progressView.hidden = YES;
                 self->_progressLabel.hidden = YES;
-                self->_videoPreviewPanel.hidden = YES;
-                self->_videoPreviewView.image = nil;
                 self->_busy = NO;
                 if (video && !resultVideoURL) {
                     [self.view layoutIfNeeded];
@@ -1283,10 +1324,10 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
                 self->_resultBackdropView.hidden = result == nil;
                 self->_resultView.image = result ?: (resultVideoURL
                     ? [UIImage systemImageNamed:@"video.fill"] : nil);
+                [self updateInputPreview];
                 self->_status.text = cancelled ? @"已提前停止处理，未生成完整结果视频。" :
                     ((result || resultVideoURL) ? @"处理完成。" :
                     (error.localizedDescription ?: @"处理失败。"));
-                if (!cancelled) self->_videoPreviewStatusLabel.text = @"显示最新完成融合的画面。停止处理将放弃本次视频结果。";
                 if (result || resultVideoURL) {
                     self.tabBarController.selectedIndex = 1;
                 }
