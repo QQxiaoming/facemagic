@@ -722,8 +722,8 @@ static NSError *WriteVideoFrames(AVAsset *asset, AVAssetTrack *audioTrack, const
                     ++swappedFrameCount;
                 }
                 completedFrames = index + 1;
-                if (preview) {
-                    UIImage *framePreview = VideoPreviewImage(didSwapFrame ? swapped : frame);
+                if (preview && didSwapFrame) {
+                    UIImage *framePreview = VideoPreviewImage(swapped);
                     if (!framePreview) {
                         if (error) *error = VideoProcessingError(
                             ProcessingError(@"无法生成实时融合预览。"),
