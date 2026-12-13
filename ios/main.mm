@@ -689,7 +689,7 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     _videoPreviewView.clipsToBounds = YES;
     _videoPreviewView.layer.cornerRadius = 12;
     _videoPreviewView.isAccessibilityElement = YES;
-    _videoPreviewView.accessibilityLabel = @"输入媒体或融合结果预览";
+    _videoPreviewView.accessibilityLabel = @"融合结果预览";
     _videoPreviewHeight = [_videoPreviewView.heightAnchor constraintEqualToConstant:220];
     _videoPreviewHeight.active = YES;
     [videoPreviewStack addArrangedSubview:_videoPreviewView];
@@ -1071,9 +1071,8 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     } else if (_resultVideoURL) {
         _videoPreviewStatusLabel.text = @"视频融合最新画面；完整结果可在“结果”页面预览。";
     } else if (_targetVideoURL) {
-        _videoPreviewStatusLabel.text = _videoPreviewView.image
-            ? @"视频融合的最新结果帧预览。"
-            : @"开始视频融合后，此处显示最新结果帧。";
+        _videoPreviewView.image = nil;
+        _videoPreviewStatusLabel.text = @"开始视频融合后，此处显示最新结果帧。";
     } else if (_target) {
         _videoPreviewView.image = nil;
         _videoPreviewStatusLabel.text = @"照片融合完成后，此处显示结果。";
@@ -1262,17 +1261,16 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     _videoPreviewView.image = nil;
     _videoPreviewStatusLabel.text = video ? @"正在准备首帧预览；停止处理将放弃本次视频结果。" :
         @"正在融合照片；完成后显示结果。";
-    _cancelProcessingButton.enabled = video;
-    if (video) {
-        [self.view layoutIfNeeded];
-        CGRect previewRect = [_videoPreviewPanel convertRect:_videoPreviewPanel.bounds toView:_inputScrollView];
-        [_inputScrollView scrollRectToVisible:previewRect animated:YES];
-    }
-    BOOL idleTimerWasDisabled = UIApplication.sharedApplication.idleTimerDisabled;
-    if (video) UIApplication.sharedApplication.idleTimerDisabled = YES;
     _progressLabel.text = video ? @"视频处理进度：0%" : @"融合阶段进度（估算）：0%";
     _status.text = video ? @"正在本机逐帧处理视频，请稍候…" : @"正在本机处理，请稍候…";
     [self updateControls];
+    if (video) {
+        [self.view layoutIfNeeded];
+        CGRect cancelRect = [_cancelProcessingButton convertRect:_cancelProcessingButton.bounds toView:_inputScrollView];
+        [_inputScrollView scrollRectToVisible:cancelRect animated:YES];
+    }
+    BOOL idleTimerWasDisabled = UIApplication.sharedApplication.idleTimerDisabled;
+    if (video) UIApplication.sharedApplication.idleTimerDisabled = YES;
     UIImage *source = _source;
     UIImage *target = _target;
     NSURL *targetVideoURL = _targetVideoURL;
@@ -1312,12 +1310,6 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
                 self->_progressView.hidden = YES;
                 self->_progressLabel.hidden = YES;
                 self->_busy = NO;
-                if (video && !resultVideoURL) {
-                    [self.view layoutIfNeeded];
-                    CGRect processRect = [self->_processButton convertRect:self->_processButton.bounds
-                                                                    toView:self->_inputScrollView];
-                    [self->_inputScrollView scrollRectToVisible:processRect animated:YES];
-                }
                 self->_result = result;
                 self->_resultVideoURL = resultVideoURL;
                 [self->_resultBackdropView setImage:result];
@@ -1332,6 +1324,12 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
                     self.tabBarController.selectedIndex = 1;
                 }
                 [self refreshModels];
+                if (video && !resultVideoURL) {
+                    [self.view layoutIfNeeded];
+                    CGRect processRect = [self->_processButton convertRect:self->_processButton.bounds
+                                                                    toView:self->_inputScrollView];
+                    [self->_inputScrollView scrollRectToVisible:processRect animated:YES];
+                }
                 if (!result && !resultVideoURL) {
                     self->_emptyResultLabel.text = self->_status.text;
                 }
