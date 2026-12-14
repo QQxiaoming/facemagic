@@ -593,6 +593,15 @@ static NSError *WriteVideoFrames(AVAsset *asset, AVAssetTrack *audioTrack, const
           computeMode:(FaceComputeMode)computeMode progress:(void (^)(double))progress
              preview:(void (^)(UIImage *))preview shouldCancel:(BOOL (^)(void))shouldCancel
               error:(NSError **)error {
+    return [self swapSource:source videoURL:videoURL modelURL:modelURL computeMode:computeMode
+                   progress:progress frameProgress:nil preview:preview shouldCancel:shouldCancel error:error];
+}
+
++ (NSURL *)swapSource:(UIImage *)source videoURL:(NSURL *)videoURL modelURL:(NSURL *)modelURL
+          computeMode:(FaceComputeMode)computeMode progress:(void (^)(double))progress
+        frameProgress:(void (^)(NSUInteger, NSUInteger))frameProgress
+              preview:(void (^)(UIImage *))preview shouldCancel:(BOOL (^)(void))shouldCancel
+                error:(NSError **)error {
     if (!source || !videoURL) {
         if (error) *error = ProcessingError(@"请选择源人脸照片和目标视频。");
         return nil;
@@ -697,6 +706,7 @@ static NSError *WriteVideoFrames(AVAsset *asset, AVAssetTrack *audioTrack, const
         }
 
         stage = @"融合画面";
+        if (frameProgress) frameProgress(0, times.size());
         size_t swappedFrameCount = 0;
         for (size_t index = 0; index < times.size(); ++index) {
             @autoreleasepool {
@@ -733,6 +743,7 @@ static NSError *WriteVideoFrames(AVAsset *asset, AVAssetTrack *audioTrack, const
                     }
                     preview(framePreview);
                 }
+                if (frameProgress) frameProgress(completedFrames, times.size());
                 if (progress) progress(0.1 + 0.8 * double(completedFrames) / double(times.size()));
             }
         }

@@ -478,6 +478,8 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     BOOL _videoPreviewUpdateScheduled;
     UIImage *_pendingVideoPreviewFrame;
     double _pendingProgressValue;
+    NSUInteger _pendingCompletedFrames;
+    NSUInteger _pendingTotalFrames;
     BOOL _progressUpdateScheduled;
     GlassPanel *_videoPreviewPanel;
     UIImageView *_videoPreviewView;
@@ -987,9 +989,14 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     });
 }
 
-- (void)enqueueProgressUpdate:(double)progress video:(BOOL)video {
+- (void)enqueueProgressUpdate:(double)progress video:(BOOL)video
+              completedFrames:(NSUInteger)completedFrames totalFrames:(NSUInteger)totalFrames {
     @synchronized (self) {
         _pendingProgressValue = MAX(_pendingProgressValue, progress);
+        if (video && totalFrames > 0) {
+            _pendingCompletedFrames = completedFrames;
+            _pendingTotalFrames = totalFrames;
+        }
         if (_progressUpdateScheduled) return;
         _progressUpdateScheduled = YES;
     }
@@ -998,15 +1005,27 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
         MainViewController *strongSelf = weakSelf;
         if (!strongSelf) return;
         double latestProgress;
+        NSUInteger latestCompletedFrames;
+        NSUInteger latestTotalFrames;
         @synchronized (strongSelf) {
             latestProgress = strongSelf->_pendingProgressValue;
+            latestCompletedFrames = strongSelf->_pendingCompletedFrames;
+            latestTotalFrames = strongSelf->_pendingTotalFrames;
             strongSelf->_progressUpdateScheduled = NO;
         }
-        if (!strongSelf->_processingMedia || latestProgress < strongSelf->_progressView.progress) return;
+        if (!strongSelf->_processingMedia) return;
         [strongSelf->_progressView setProgress:latestProgress animated:YES];
-        strongSelf->_progressLabel.text = video
-            ? [NSString stringWithFormat:@"视频处理进度：%.0f%%", latestProgress * 100]
-            : [NSString stringWithFormat:@"融合阶段进度（估算）：%.0f%%", latestProgress * 100];
+        if (video) {
+            NSString *frames = latestTotalFrames > 0
+                ? [NSString stringWithFormat:@"%lu/%lu", (unsigned long)latestCompletedFrames,
+                    (unsigned long)latestTotalFrames]
+                : @"0/未知";
+            strongSelf->_progressLabel.text = [NSString stringWithFormat:
+                @"视频处理进度：%.0f%%（已处理 %@ 帧）", latestProgress * 100, frames];
+        } else {
+            strongSelf->_progressLabel.text = [NSString stringWithFormat:
+                @"融合阶段进度（估算）：%.0f%%", latestProgress * 100];
+        }
     });
 }
 
@@ -1252,6 +1271,8 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     @synchronized (self) {
         _cancelRequested = NO;
         _pendingProgressValue = 0;
+        _pendingCompletedFrames = 0;
+        _pendingTotalFrames = 0;
     }
     _processingMedia = YES;
     [self updateTargetVideoPreview];
@@ -1261,7 +1282,7 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     _videoPreviewView.image = nil;
     _videoPreviewStatusLabel.text = video ? @"正在准备首帧预览；停止处理将放弃本次视频结果。" :
         @"正在融合照片；完成后显示结果。";
-    _progressLabel.text = video ? @"视频处理进度：0%" : @"融合阶段进度（估算）：0%";
+    _progressLabel.text = video ? @"视频处理进度：0%（已处理 0/未知 帧）" : @"融合阶段进度（估算）：0%";
     _status.text = video ? @"正在本机逐帧处理视频，请稍候…" : @"正在本机处理，请稍候…";
     [self updateControls];
     if (video) {
@@ -1280,7 +1301,7 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
         @autoreleasepool {
             NSError *error = nil;
             void (^reportProgress)(double) = ^(double progress) {
-                [self enqueueProgressUpdate:progress video:video];
+                [self enqueueProgressUpdate:progress video:video completedFrames:0 totalFrames:0];
             };
             void (^reportPreview)(UIImage *) = ^(UIImage *frame) {
                 [self enqueueVideoPreviewFrame:frame];
@@ -1292,7 +1313,10 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
             NSURL *resultVideoURL = nil;
             if (video) {
                 resultVideoURL = [FaceProcessor swapSource:source videoURL:targetVideoURL modelURL:url
-                    computeMode:computeMode progress:reportProgress preview:reportPreview
+                    computeMode:computeMode progress:reportProgress
+                    frameProgress:^(NSUInteger completedFrames, NSUInteger totalFrames) {
+                        [self enqueueProgressUpdate:0 video:YES completedFrames:completedFrames totalFrames:totalFrames];
+                    } preview:reportPreview
                     shouldCancel:shouldCancel error:&error];
             } else {
                 result = [FaceProcessor swapSource:source target:target modelURL:url

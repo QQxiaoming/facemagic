@@ -51,6 +51,16 @@ typedef NS_ENUM(NSInteger, FaceProcessorErrorCode) {
                       preview:(nullable void (^)(UIImage *frame))preview
                  shouldCancel:(nullable BOOL (^)(void))shouldCancel
                         error:(NSError **)error;
+// Frame progress starts after extraction, counts all processed frames, and remains complete during encoding.
++ (nullable NSURL *)swapSource:(UIImage *)source
+                     videoURL:(NSURL *)videoURL
+                     modelURL:(NSURL *)modelURL
+                  computeMode:(FaceComputeMode)computeMode
+                     progress:(nullable void (^)(double progress))progress
+                frameProgress:(nullable void (^)(NSUInteger completedFrames, NSUInteger totalFrames))frameProgress
+                      preview:(nullable void (^)(UIImage *frame))preview
+                 shouldCancel:(nullable BOOL (^)(void))shouldCancel
+                        error:(NSError **)error;
 @end
 
 NS_ASSUME_NONNULL_END

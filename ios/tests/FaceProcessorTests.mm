@@ -281,6 +281,16 @@ int main(void) {
             NSLog(@"Null video input was not reported: %@", error);
             return 1;
         }
+        __block BOOL frameProgressCalled = NO;
+        error = nil;
+        nullVideoResult = [FaceProcessor swapSource:nil videoURL:nil modelURL:nil
+            computeMode:FaceComputeModeCPU progress:nil
+            frameProgress:^(NSUInteger completed, NSUInteger total) { frameProgressCalled = YES; }
+            preview:nil shouldCancel:nil error:&error];
+        if (nullVideoResult || !error || frameProgressCalled) {
+            NSLog(@"Invalid video input unexpectedly reported frame progress: %@", error);
+            return 1;
+        }
 
         NSFileManager *files = NSFileManager.defaultManager;
         NSURL *directory = [NSURL fileURLWithPath:
