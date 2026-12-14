@@ -115,7 +115,7 @@ QString Controller::validateModels() const {
 
 QString Controller::modelStatus() const {
     const QString error = validateModels();
-    return error.isEmpty() ? QStringLiteral("模型文件已就绪（尚未验证推理）") : error;
+    return error.isEmpty() ? QStringLiteral("模型文件已就绪") : error;
 }
 
 void Controller::setModelDirectory(const QString &directory) {
