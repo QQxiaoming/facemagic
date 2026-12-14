@@ -4,6 +4,7 @@
 #endif
 
 #include "qfacefusion_api.h"
+#include "model_path.h"
 
 using namespace cv;
 using namespace std;
@@ -744,8 +745,8 @@ string FaceFusion::getModelInfo(string model_path) {
 
     sessionOptions.SetGraphOptimizationLevel(ORT_ENABLE_BASIC);
 #if defined(WINDOWS_FACEFUSION_BUILD)
-    std::wstring widestr = std::wstring(model_path.begin(), model_path.end());
-    Session ort_session(env, widestr.c_str(), sessionOptions);
+    const auto nativePath = FaceFusionUtils::modelPathFromUtf8(model_path);
+    Session ort_session(env, nativePath.c_str(), sessionOptions);
 #endif
 #if defined(LINUX_FACEFUSION_BUILD) || defined(MACOS_FACEFUSION_BUILD) || defined(IOS_FACEFUSION_BUILD)
     Session ort_session(env, model_path.c_str(), sessionOptions);
