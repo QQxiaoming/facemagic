@@ -21,8 +21,7 @@ public sealed partial class MainWindow : Window
     private static readonly string[] ModelNames =
     [
         "yoloface_8n.onnx", "2dfan4.onnx", "arcface_w600k_r50.onnx",
-        "fairface.onnx", "inswapper_128_fp16.onnx", "gfpgan_1.4.onnx",
-        "styleganex_age.onnx"
+        "inswapper_128_fp16.onnx", "gfpgan_1.4.onnx"
     ];
 
     private readonly string appData = Path.Combine(
