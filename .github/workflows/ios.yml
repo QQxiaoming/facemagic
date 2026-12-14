@@ -10,7 +10,7 @@ on:
 jobs:
   build:
     name: Build iOS device app and engine
-    runs-on: macos-15-intel
+    runs-on: macos-15
     env:
       OPENCV_VERSION: 4.10.0
       OPENCV_SHA256: cbd21c62a4cfdd4cfe7e69c8601d23976e2d2bd05a912d0759debb3052c257db
