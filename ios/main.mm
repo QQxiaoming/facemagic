@@ -345,7 +345,11 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
+#if TARGET_OS_MACCATALYST
+    return _loadError ?: [NSString stringWithFormat:@"在访达中将照片放入以下文件夹后，返回此处查看：\n%@", _directory.path];
+#else
     return _loadError ?: @"在“文件”App 的 FaceMagic › Templates 文件夹中添加照片后，返回此处查看。";
+#endif
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -468,6 +472,10 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     UIImageView *_resultView;
     UILabel *_status;
     UILabel *_modelStatus;
+#if TARGET_OS_MACCATALYST
+    UILabel *_modelPath;
+    UIButton *_copyModelPathButton;
+#endif
     UILabel *_templateStatus;
     UIActivityIndicatorView *_activity;
     UIProgressView *_progressView;
@@ -605,9 +613,18 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     [controls addArrangedSubview:_modelPanel];
     UILabel *modelHeading = [self label:@"本地模型" style:UIFontTextStyleHeadline color:UIColor.labelColor];
     [modelStack addArrangedSubview:modelHeading];
+#if TARGET_OS_MACCATALYST
+    _modelPath = [self label:@"" style:UIFontTextStyleFootnote color:UIColor.secondaryLabelColor];
+    [modelStack addArrangedSubview:_modelPath];
+    _copyModelPathButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [_copyModelPathButton setTitle:@"复制模型文件夹路径" forState:UIControlStateNormal];
+    [_copyModelPathButton addTarget:self action:@selector(copyModelPath) forControlEvents:UIControlEventTouchUpInside];
+    [modelStack addArrangedSubview:_copyModelPathButton];
+#else
     NSString *deviceName = UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad ? @"iPad" : @"iPhone";
     NSString *modelPath = [NSString stringWithFormat:@"请将模型放入“文件”App：我的 %@ › FaceMagic › Models", deviceName];
     [modelStack addArrangedSubview:[self label:modelPath style:UIFontTextStyleFootnote color:UIColor.secondaryLabelColor]];
+#endif
     _modelStatus = [self label:@"" style:UIFontTextStyleFootnote color:UIColor.secondaryLabelColor];
     [modelStack addArrangedSubview:_modelStatus];
     _modelButton = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -1241,6 +1258,15 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     [_targetCard setVideoPreviewActive:NO];
 }
 
+#if TARGET_OS_MACCATALYST
+- (void)copyModelPath {
+    if (!_modelURL) return;
+    UIPasteboard.generalPasteboard.string = _modelURL.path;
+    _status.text = @"模型文件夹路径已复制，可在访达中使用“前往文件夹”打开。";
+    UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, _status.text);
+}
+#endif
+
 - (void)refreshModels {
     if (_busy) return;
     NSError *error = nil;
@@ -1249,6 +1275,12 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     _modelURL = documents ? [FaceProcessor modelDirectoryInDocumentsURL:documents error:&error] : nil;
     _modelsReady = _modelURL && [FaceProcessor validateModelDirectory:_modelURL error:&error];
     _modelPanel.hidden = _modelsReady;
+#if TARGET_OS_MACCATALYST
+    _modelPath.text = _modelURL
+        ? [NSString stringWithFormat:@"请将模型直接放入以下文件夹：\n%@", _modelURL.path]
+        : @"无法获取模型文件夹路径。";
+    _copyModelPathButton.enabled = _modelURL != nil;
+#endif
     if (!_modelsReady) {
         _modelStatus.text = [NSString stringWithFormat:@"模型未就绪：%@", error.localizedDescription ?: @"无法检查模型文件夹。"];
     }
