@@ -61,17 +61,30 @@ if(NOT before STREQUAL after OR before STREQUAL "")
 endif()
 
 foreach(range tv pc)
-    run("${FFMPEG}" -hide_banner -loglevel error -f lavfi -i "color=c=0xF523B9:size=64x64:rate=1:duration=1"
-        -vf "scale=out_range=${range}:out_color_matrix=bt709" -c:v libx264 -pix_fmt yuv420p
-        -color_range "${range}" -colorspace bt709 -color_primaries bt709 -color_trc bt709
-        -y "${TEST_DIR}/color-${range}.mp4")
-    run("${VIDEO_TEST}" "${TEST_DIR}/color-${range}.mp4" "${TEST_DIR}/color-out-${range}.mp4" color)
-    run("${VIDEO_TEST}" "${TEST_DIR}/color-out-${range}.mp4" "${TEST_DIR}/color-check-${range}.mp4" color)
-    probe("${TEST_DIR}/color-${range}.mp4" "stream=color_space,color_range" before)
-    probe("${TEST_DIR}/color-out-${range}.mp4" "stream=color_space,color_range" after)
-    if(NOT before STREQUAL after)
-        message(FATAL_ERROR "Video color metadata changed: ${before}, ${after}")
-    endif()
+    foreach(primaries bt709 unknown)
+        set(color_input "${TEST_DIR}/color-${range}-${primaries}.mp4")
+        run("${FFMPEG}" -hide_banner -loglevel error -f lavfi -i "color=c=0xF523B9:size=64x64:rate=1:duration=1"
+            -vf "scale=out_range=${range}:out_color_matrix=bt709,setparams=range=${range}:colorspace=bt709:color_primaries=${primaries}:color_trc=${primaries}"
+            -c:v libx264 -pix_fmt yuv420p -y "${color_input}")
+        probe("${color_input}" "stream=color_space,color_range,color_primaries,color_transfer" before)
+        probe("${color_input}" "stream=color_space" space)
+        probe("${color_input}" "stream=color_range" actual_range)
+        probe("${color_input}" "stream=color_primaries" actual_primaries)
+        probe("${color_input}" "stream=color_transfer" actual_transfer)
+        if(NOT space STREQUAL "bt709" OR NOT actual_range STREQUAL range OR
+           NOT actual_primaries STREQUAL primaries OR NOT actual_transfer STREQUAL primaries)
+            message(FATAL_ERROR "Unexpected input color metadata: ${before}")
+        endif()
+        foreach(mode color color-mpeg4)
+            set(color_output "${TEST_DIR}/color-out-${range}-${primaries}-${mode}.mp4")
+            run("${VIDEO_TEST}" "${color_input}" "${color_output}" "${mode}")
+            run("${VIDEO_TEST}" "${color_output}" "${TEST_DIR}/color-check-${range}-${primaries}-${mode}.mp4" "${mode}")
+            probe("${color_output}" "stream=color_space,color_range,color_primaries,color_transfer" after)
+            if(NOT before STREQUAL after)
+                message(FATAL_ERROR "Video color metadata changed: ${before}, ${after}")
+            endif()
+        endforeach()
+    endforeach()
 endforeach()
 
 run("${FFMPEG}" -hide_banner -loglevel error -f lavfi -i "color=size=64x64:rate=1:duration=2"

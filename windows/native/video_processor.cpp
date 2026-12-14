@@ -260,7 +260,11 @@ void processVideo(const std::string &inputPath, const std::string &outputPath,
         outputAudio->time_base = inputAudio->time_base;
     }
     check(avio_open(&media.output->pb, outputPath.c_str(), AVIO_FLAG_WRITE), "打开输出文件");
-    check(avformat_write_header(media.output, nullptr), "写入 MP4 文件头");
+    // MPEG-4 does not carry color metadata in its bitstream; preserve even partial metadata in MP4.
+    check(av_dict_set(&options, "movflags", "+write_colr", 0), "设置 MP4 色彩信息");
+    const int headerResult = avformat_write_header(media.output, &options);
+    av_dict_free(&options);
+    check(headerResult, "写入 MP4 文件头");
 
     media.decoded = av_frame_alloc();
     media.encoded = av_frame_alloc();

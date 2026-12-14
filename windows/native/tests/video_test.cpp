@@ -24,7 +24,7 @@ int run(const std::vector<std::filesystem::path> &args) {
                     (frame.cols != std::stoi(args[4].string()) || frame.rows != std::stoi(args[5].string()))) {
                     throw std::runtime_error("Incorrect inference frame dimensions");
                 }
-                if (mode == "color") {
+                if (mode == "color" || mode == "color-mpeg4") {
                     const cv::Vec3b pixel = frame.at<cv::Vec3b>(frame.rows / 2, frame.cols / 2);
                     if (std::abs(int(pixel[0]) - 185) > 20 ||
                         std::abs(int(pixel[1]) - 35) > 20 ||
@@ -51,7 +51,7 @@ int run(const std::vector<std::filesystem::path> &args) {
                 if (mode == "cancel") cancelled = true;
                 return true;
             }, cancelled, [](double, const std::string &) {},
-            mode == "mpeg4" ? "mpeg4" : nullptr);
+            mode == "mpeg4" || mode == "color-mpeg4" ? "mpeg4" : nullptr);
         if (mode == "cancel" || mode == "no-face" || mode == "hdr") {
             std::cerr << "Expected processing to fail\n";
             return 1;
