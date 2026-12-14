@@ -434,7 +434,11 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
 }
 @end
 
-@interface MainViewController : UIViewController <PHPickerViewControllerDelegate>
+@interface MainViewController : UIViewController <PHPickerViewControllerDelegate
+#if TARGET_OS_MACCATALYST
+    , UIDocumentPickerDelegate
+#endif
+>
 @property (nonatomic, strong) ResultViewController *resultController;
 - (void)updateLayoutForWidth:(CGFloat)width traits:(UITraitCollection *)traits;
 @end
@@ -1056,6 +1060,10 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
         message:nil preferredStyle:UIAlertControllerStyleActionSheet];
     [menu addAction:[UIAlertAction actionWithTitle:@"从模板选择" style:UIAlertActionStyleDefault
         handler:^(UIAlertAction *action) { [self selectTemplate]; }]];
+#if TARGET_OS_MACCATALYST
+    [menu addAction:[UIAlertAction actionWithTitle:@"从文件选择照片" style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction *action) { [self selectFileSource:YES video:NO]; }]];
+#endif
     [menu addAction:[UIAlertAction actionWithTitle:@"从照片图库选择" style:UIAlertActionStyleDefault
         handler:^(UIAlertAction *action) { [self selectPhoto:YES]; }]];
     [menu addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
@@ -1099,6 +1107,24 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     [self clearResult];
     _status.text = @"照片和模型仅在此设备上处理。";
 }
+
+- (void)setSelectedVideoURL:(NSURL *)url {
+    [_targetCard setVideoURL:url];
+    if (_targetVideoURL) [[NSFileManager defaultManager] removeItemAtURL:_targetVideoURL error:nil];
+    _targetVideoURL = url;
+    _target = nil;
+    [self clearResult];
+    _status.text = @"视频和模型仅在此设备上处理。";
+}
+
++ (NSURL *)copyInputVideoAtURL:(NSURL *)url error:(NSError **)error {
+    NSString *extension = url.pathExtension.length ? url.pathExtension : @"mov";
+    NSURL *destination = [NSURL fileURLWithPath:[NSTemporaryDirectory()
+        stringByAppendingPathComponent:[NSString stringWithFormat:
+            @"FaceMagic-input-%@.%@", NSUUID.UUID.UUIDString, extension]]];
+    return [[NSFileManager defaultManager] copyItemAtURL:url toURL:destination error:error] ? destination : nil;
+}
+
 - (void)updateInputPreview {
     if (_processingMedia) return;
     if (_result) {
@@ -1133,15 +1159,72 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     if (_busy) return;
     UIAlertController *menu = [UIAlertController alertControllerWithTitle:@"选择目标媒体"
         message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+#if TARGET_OS_MACCATALYST
+    [menu addAction:[UIAlertAction actionWithTitle:@"从文件选择照片" style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction *action) { [self selectFileSource:NO video:NO]; }]];
+    [menu addAction:[UIAlertAction actionWithTitle:@"从文件选择视频" style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction *action) { [self selectFileSource:NO video:YES]; }]];
+    [menu addAction:[UIAlertAction actionWithTitle:@"从照片图库选择照片" style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction *action) { [self selectPhoto:NO]; }]];
+    [menu addAction:[UIAlertAction actionWithTitle:@"从照片图库选择视频" style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction *action) { [self selectVideo]; }]];
+#else
     [menu addAction:[UIAlertAction actionWithTitle:@"选择照片" style:UIAlertActionStyleDefault
         handler:^(UIAlertAction *action) { [self selectPhoto:NO]; }]];
     [menu addAction:[UIAlertAction actionWithTitle:@"选择视频" style:UIAlertActionStyleDefault
         handler:^(UIAlertAction *action) { [self selectVideo]; }]];
+#endif
     [menu addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     menu.popoverPresentationController.sourceView = _targetCard;
     menu.popoverPresentationController.sourceRect = _targetCard.bounds;
     [self presentViewController:menu animated:YES completion:nil];
 }
+
+#if TARGET_OS_MACCATALYST
+- (void)selectFileSource:(BOOL)source video:(BOOL)video {
+    if (_busy) return;
+    _selectingSource = source;
+    _selectingVideo = video;
+    UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
+        initForOpeningContentTypes:@[video ? UTTypeMovie : UTTypeImage] asCopy:YES];
+    picker.delegate = self;
+    picker.allowsMultipleSelection = NO;
+    [self.tabBarController presentViewController:picker animated:YES completion:nil];
+}
+
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    NSURL *url = urls.firstObject;
+    if (!url) return;
+    BOOL source = _selectingSource;
+    BOOL video = _selectingVideo;
+    _busy = YES;
+    _status.text = video ? @"正在读取视频…" : @"正在读取图片…";
+    [self updateControls];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSError *error = nil;
+        NSURL *videoURL = nil;
+        UIImage *image = nil;
+        if (video) {
+            videoURL = [MainViewController copyInputVideoAtURL:url error:&error];
+        } else {
+            NSData *data = [NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:&error];
+            if (data) image = [UIImage imageWithData:data];
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self->_busy = NO;
+            if (videoURL) {
+                [self setSelectedVideoURL:videoURL];
+            } else if (image) {
+                [self setSelectedPhoto:image source:source];
+            } else {
+                self->_status.text = error.localizedDescription ?: (video ? @"无法读取所选视频。" : @"无法读取所选图片。");
+                UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, self->_status.text);
+            }
+            [self refreshModels];
+        });
+    });
+}
+#endif
 
 - (void)selectPhoto:(BOOL)source {
     [self selectMediaSource:source video:NO];
@@ -1197,15 +1280,7 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
             completionHandler:^(NSURL *fileURL, NSError *error) {
                 NSURL *copiedURL = nil;
                 if (fileURL && !error) {
-                    NSString *extension = fileURL.pathExtension.length ? fileURL.pathExtension : @"mov";
-                    copiedURL = [NSURL fileURLWithPath:[NSTemporaryDirectory()
-                        stringByAppendingPathComponent:[NSString stringWithFormat:
-                            @"FaceMagic-input-%@.%@", NSUUID.UUID.UUIDString, extension]]];
-                    NSError *copyError = nil;
-                    if (![[NSFileManager defaultManager] copyItemAtURL:fileURL toURL:copiedURL error:&copyError]) {
-                        error = copyError;
-                        copiedURL = nil;
-                    }
+                    copiedURL = [MainViewController copyInputVideoAtURL:fileURL error:&error];
                 }
                 dispatch_async(dispatch_get_main_queue(), ^{
                     self->_busy = NO;
@@ -1213,14 +1288,7 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
                         self->_status.text = error.localizedDescription ?: @"无法读取所选视频。";
                         UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, self->_status.text);
                     } else {
-                        [self->_targetCard setVideoURL:copiedURL];
-                        if (self->_targetVideoURL) {
-                            [[NSFileManager defaultManager] removeItemAtURL:self->_targetVideoURL error:nil];
-                        }
-                        self->_targetVideoURL = copiedURL;
-                        self->_target = nil;
-                        [self clearResult];
-                        self->_status.text = @"视频和模型仅在此设备上处理。";
+                        [self setSelectedVideoURL:copiedURL];
                     }
                     [self refreshModels];
                 });
