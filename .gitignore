@@ -1,6 +1,7 @@
 /engine/build/
 /engine/build-ios/
 /engine/build-simulator/
+/build/
 .DS_Store
 /Models
 /Templates

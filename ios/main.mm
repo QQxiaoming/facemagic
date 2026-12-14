@@ -1481,8 +1481,11 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
 }
 @end
 
-@interface AppDelegate : UIResponder <UIApplicationDelegate>
+@interface SceneDelegate : UIResponder <UIWindowSceneDelegate>
 @property (strong, nonatomic) UIWindow *window;
+@end
+
+@interface AppDelegate : UIResponder <UIApplicationDelegate>
 @end
 
 @implementation AppDelegate
@@ -1492,7 +1495,25 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
             [NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES] error:&cleanupError]) {
         NSLog(@"无法清理上次运行遗留的视频帧：%@", cleanupError);
     }
-    self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+    return YES;
+}
+
+- (UISceneConfiguration *)application:(UIApplication *)application
+    configurationForConnectingSceneSession:(UISceneSession *)connectingSceneSession
+    options:(UISceneConnectionOptions *)options {
+    UISceneConfiguration *configuration =
+        [[UISceneConfiguration alloc] initWithName:@"Default Configuration"
+                                       sessionRole:connectingSceneSession.role];
+    configuration.delegateClass = SceneDelegate.class;
+    return configuration;
+}
+@end
+
+@implementation SceneDelegate
+- (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session
+      options:(UISceneConnectionOptions *)connectionOptions {
+    if (![scene isKindOfClass:UIWindowScene.class]) return;
+    self.window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
     MainViewController *input = [MainViewController new];
     input.resultController = [ResultViewController new];
     input.resultController.title = @"融合结果";
@@ -1511,7 +1532,6 @@ static NSString *const FaceComputeModeDefaultsKey = @"FaceComputeMode";
     tabs.viewControllers = @[inputNavigation, resultNavigation];
     self.window.rootViewController = tabs;
     [self.window makeKeyAndVisible];
-    return YES;
 }
 @end
 
