@@ -84,11 +84,6 @@ if(CMAKE_SYSTEM_NAME STREQUAL "iOS" AND FACEMAGIC_BUILD_APP)
         XCODE_ATTRIBUTE_ASSETCATALOG_COMPILER_APPICON_NAME "AppIcon"
         XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "com.facemagic.app"
         XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2")
-    if(CMAKE_OSX_SYSROOT STREQUAL "maccatalyst")
-        set_target_properties(FaceMagic PROPERTIES
-            XCODE_ATTRIBUTE_SUPPORTS_MACCATALYST "YES"
-            XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "2")
-    endif()
     if(BUILD_TESTING)
         target_link_libraries(engine_smoke_test PRIVATE ${IOS_FRAMEWORKS})
         target_link_libraries(video_audio_pacing_test PRIVATE ${IOS_FRAMEWORKS})
