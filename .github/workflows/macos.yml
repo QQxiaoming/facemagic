@@ -43,6 +43,17 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+
+          builder = Path("opencv-source/platforms/osx/build_framework.py")
+          source = builder.read_text()
+          old = """            buildcmd.append("-destination 'platform=macOS,arch=%s,variant=Mac Catalyst'" % arch)"""
+          new = """            buildcmd.extend(["-destination", "platform=macOS,arch=%s,variant=Mac Catalyst" % arch])"""
+          if source.count(old) != 1:
+              raise SystemExit("Unexpected OpenCV Catalyst destination argument")
+          builder.write_text(source.replace(old, new))
+          PY
           python3 opencv-source/platforms/osx/build_framework.py \
             "$RUNNER_TEMP/facemagic-macos-deps/opencv" \
             --catalyst_archs arm64 --build_only_specified_archs \
@@ -89,6 +100,7 @@ jobs:
             -DCMAKE_OSX_SYSROOT=iphoneos \
             -DCMAKE_OSX_ARCHITECTURES=arm64 \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            -DCMAKE_XCODE_GENERATE_SCHEME=ON \
             -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO \
             -DCMAKE_XCODE_ATTRIBUTE_SUPPORTS_MACCATALYST=YES \
             -DCMAKE_XCODE_ATTRIBUTE_SUPPORTED_PLATFORMS="iphoneos iphonesimulator macosx" \
@@ -98,9 +110,14 @@ jobs:
             -DOPENCV_FRAMEWORK="$OPENCV_FRAMEWORK" \
             -DONNXRUNTIME_INCLUDE_DIR="$ONNX_FRAMEWORK/Headers" \
             -DONNXRUNTIME_LIBRARY="$ONNX_FRAMEWORK/onnxruntime"
-          cmake --build engine/build-macos --config Release --target FaceMagic -- \
-            -sdk macosx -destination "platform=macOS,arch=arm64,variant=Mac Catalyst" \
-            SUPPORTS_MACCATALYST=YES
+          xcodebuild \
+            -project engine/build-macos/FaceMagicEngine.xcodeproj \
+            -scheme FaceMagic \
+            -configuration Release \
+            -derivedDataPath engine/build-macos \
+            -sdk macosx \
+            -destination "platform=macOS,arch=arm64,variant=Mac Catalyst" \
+            CODE_SIGNING_ALLOWED=NO SUPPORTS_MACCATALYST=YES
 
       - name: Package app
         shell: bash
