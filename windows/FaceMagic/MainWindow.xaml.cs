@@ -326,8 +326,10 @@ public sealed partial class MainWindow : Window
             InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
             StorageFile destination = await picker.PickSaveFileAsync();
             if (destination is null) return;
-            if (string.Equals(destination.Path, sourcePath, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(destination.Path, targetPath, StringComparison.OrdinalIgnoreCase))
+            if (sourcePath is null || targetPath is null)
+                throw new InvalidOperationException("无法检查输入文件，请重新选择输入文件。");
+            if (FileIdentity.IsSameFile(destination.Path, sourcePath) ||
+                FileIdentity.IsSameFile(destination.Path, targetPath))
                 throw new InvalidOperationException("不能覆盖输入文件，请选择其他文件名。");
             StorageFile result = await StorageFile.GetFileFromPathAsync(path);
             await result.CopyAndReplaceAsync(destination);

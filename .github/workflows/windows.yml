@@ -30,6 +30,9 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
+      - name: Test save destination identity
+        run: dotnet run --project windows/tests/FileIdentityTests/FileIdentityTests.csproj -c Release
+
       - name: Checkout vcpkg
         uses: actions/checkout@v6
         with:
