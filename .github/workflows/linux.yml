@@ -1,0 +1,144 @@
+name: Linux
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and test Linux desktop
+    runs-on: ubuntu-24.04
+    env:
+      ONNX_VERSION: 1.21.0
+      ONNX_SHA256: 359b4782cfa2e288e6c4bbb9da1c231b085fb8e0d149faf8c3c843f54576559b
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build pkg-config libopencv-dev ffmpeg \
+            libavformat-dev libavcodec-dev libavutil-dev libswscale-dev \
+            libgl1-mesa-dev libegl1-mesa-dev libxkbcommon-dev libxcb-cursor0
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          modules: 'qtmultimedia qtshadertools'
+          cache: true
+
+      - name: Checkout Extra CMake Modules
+        uses: actions/checkout@v6
+        with:
+          repository: KDE/extra-cmake-modules
+          ref: a5f0366eb92baa2a31b24e65f754fe4bc48ca28e
+          path: ci-deps/extra-cmake-modules
+
+      - name: Checkout Kirigami
+        uses: actions/checkout@v6
+        with:
+          repository: KDE/kirigami
+          ref: ca37d06e576e3145820824d0dff97fa1c2824946
+          path: ci-deps/kirigami
+
+      - name: Build Kirigami
+        shell: bash
+        run: |
+          set -euo pipefail
+          kde="$RUNNER_TEMP/facemagic-kde"
+          cmake -S ci-deps/extra-cmake-modules -B "$RUNNER_TEMP/build-ecm" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$kde" -DBUILD_TESTING=OFF
+          cmake --build "$RUNNER_TEMP/build-ecm" --target install
+          cmake -S ci-deps/kirigami -B "$RUNNER_TEMP/build-kirigami" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$kde" \
+            -DCMAKE_PREFIX_PATH="$kde;$QT_ROOT_DIR" \
+            -DKDE_INSTALL_LIBDIR=lib -DKDE_INSTALL_QMLDIR=lib/qml \
+            -DBUILD_TESTING=OFF -DBUILD_QCH=OFF
+          cmake --build "$RUNNER_TEMP/build-kirigami" --target install --parallel 2
+          test -f "$kde/lib/qml/org/kde/kirigami/qmldir"
+          echo "QML_IMPORT_PATH=$kde/lib/qml" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$kde/lib:${LD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
+
+      - name: Cache ONNX Runtime archive
+        id: onnx-cache
+        uses: actions/cache@v5
+        with:
+          path: ${{ runner.temp }}/facemagic-deps/onnx.nupkg
+          key: linux-onnx-${{ env.ONNX_VERSION }}-${{ env.ONNX_SHA256 }}
+
+      - name: Download ONNX Runtime
+        if: steps.onnx-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/facemagic-deps"
+          curl --fail --location --retry 3 --connect-timeout 30 \
+            -o "$RUNNER_TEMP/facemagic-deps/onnx.nupkg" \
+            "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/$ONNX_VERSION/microsoft.ml.onnxruntime.$ONNX_VERSION.nupkg"
+
+      - name: Verify and extract ONNX Runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          deps="$RUNNER_TEMP/facemagic-deps"
+          echo "$ONNX_SHA256  $deps/onnx.nupkg" | sha256sum -c -
+          unzip -q "$deps/onnx.nupkg" 'build/native/include/*' 'runtimes/linux-x64/native/*' \
+            LICENSE ThirdPartyNotices.txt -d "$deps/extracted"
+          mkdir -p "$deps/onnx/lib"
+          cp -a "$deps/extracted/build/native/include" "$deps/onnx/include"
+          cp "$deps/extracted/runtimes/linux-x64/native/"*.so "$deps/onnx/lib/"
+          ln -s libonnxruntime.so "$deps/onnx/lib/libonnxruntime.so.1"
+          echo "LD_LIBRARY_PATH=$deps/onnx/lib:${LD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
+
+      - name: Configure and build
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake -S linux -B build-linux -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
+            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/facemagic-kde;$QT_ROOT_DIR" \
+            -DONNXRUNTIME_ROOT="$RUNNER_TEMP/facemagic-deps/onnx"
+          cmake --build build-linux --parallel 2
+
+      - name: Run tests
+        run: ctest --test-dir build-linux --output-on-failure
+
+      - name: Package and smoke test
+        shell: bash
+        run: |
+          set -euo pipefail
+          bundle="$RUNNER_TEMP/FaceMagic-linux"
+          deps="$RUNNER_TEMP/facemagic-deps"
+          cmake --install build-linux --prefix "$bundle"
+          mkdir -p "$bundle/lib" "$bundle/share/doc/facemagic"
+          cp -a "$deps/onnx/lib/." "$bundle/lib/"
+          cp README.md "$bundle/share/doc/facemagic/"
+          cp engine/vendor/QFacefusion/LICENSE "$bundle/share/doc/facemagic/QFacefusion-LICENSE"
+          cp "$deps/extracted/LICENSE" "$bundle/share/doc/facemagic/ONNX-LICENSE"
+          cp "$deps/extracted/ThirdPartyNotices.txt" "$bundle/share/doc/facemagic/ONNX-ThirdPartyNotices.txt"
+          test -x "$bundle/bin/facemagic"
+          status=0
+          LD_LIBRARY_PATH="$bundle/lib:$LD_LIBRARY_PATH" QT_QPA_PLATFORM=offscreen \
+            XDG_DATA_HOME="$RUNNER_TEMP/facemagic-smoke-data" \
+            timeout 10s "$bundle/bin/facemagic" > "$RUNNER_TEMP/facemagic-smoke.log" 2>&1 || status=$?
+          cat "$RUNNER_TEMP/facemagic-smoke.log"
+          if [[ "$status" -ne 124 ]]; then
+            echo "Application did not remain running (exit $status)" >&2
+            exit 1
+          fi
+          tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/FaceMagic-linux-x86_64.tar.gz" FaceMagic-linux
+
+      - name: Upload Linux build
+        uses: actions/upload-artifact@v6
+        with:
+          name: FaceMagic-linux-x86_64
+          path: ${{ runner.temp }}/FaceMagic-linux-x86_64.tar.gz
+          if-no-files-found: error

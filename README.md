@@ -1,6 +1,6 @@
 # FaceMagic
 
-FaceMagic 是开发中的 iPhone 和 iPad 本地人脸融合应用。当前版本支持选择源人脸照片和目标照片或视频，融合后可预览、分享或保存图片和视频到相册。摄像头功能尚未实现；模型推理效果和真机性能尚待验证。
+FaceMagic 是开发中的本地人脸融合应用，支持 iPhone、iPad、Mac Catalyst 和 Linux 桌面。当前 iOS 版本支持选择源人脸照片和目标照片或视频，融合后可预览、分享或保存图片和视频到相册。Linux 版本的功能和构建方式见下文。摄像头功能尚未实现；模型推理效果和实际设备性能尚待验证。
 
 在底部“输入”页面轻点“源人脸”，可从模板或照片图库选择；再选择目标照片或视频。选中视频后，目标媒体卡片会立即静音循环预览；模型就绪后即可开始融合。视频会在设备本地逐帧处理并保留音轨。完成后自动切换到“结果”页面，可预览、分享或保存结果；也可使用底部标签切换页面。图像预览保留原始比例，空白区域以同图的暗色模糊背景填充。iOS 26 及以上使用系统 Liquid Glass 标签栏，并在向下滚动时收起、向上滚动时展开。
 
@@ -54,9 +54,34 @@ ctest --test-dir engine/build --output-on-failure
 
 引擎错误输入测试不需要模型，也不验证模型推理。移植的代码及其许可证位于 `engine/vendor/QFacefusion`；来源为 FaceswapStudio 的 QFacefusion（提交 `a16bf1a6228d3b68f3548a2ef8c7177bdd98175b`，包含复制时本地 `onnxbase.cpp` 的未提交修改）。
 
+## Linux 桌面版
+
+Linux 版使用 Qt 6、Kirigami 6 和 FFmpeg，支持选择源照片、目标照片或视频、预览并保存结果；处理期间可停止，停止会等待当前帧推理完成。视频输出为 MP4，保留首条音轨和视频帧时间戳；不含人脸的帧保留原画面。使用当前 FFmpeg 安装中的 H.264 软件编码器 `libx264`，不可用时使用 MPEG-4 编码器。只支持 CPU 推理。
+
+桌面工作台在宽窗口左侧显示融合控制台、右侧显示素材和结果，窄窗口改为纵向布局。模型目录和重新检查操作位于融合控制台。
+
+模型和模板目录显示在应用中；首次启动时创建，也可以在应用中选择模型目录。所需模型与上文相同，应用不会下载模型。模板图片可放入显示的模板目录，再通过“从模板选择”打开。图片格式取决于安装的 Qt 图片插件。结果保存在临时目录，**退出前必须手动保存**。
+
+当前不支持 HDR、镜像或非直角旋转的视频、奇数尺寸视频，以及不能直接封装进 MP4 的音轨；遇到这些情况会报错，可先转换媒体。视频处理会解码并重新编码画面，画质和性能因素材、模型和硬件而异。需要自行确认模型、FFmpeg、编码器及其他依赖的许可和分发条件，尤其是启用 GPL 组件时。
+
+构建依赖 CMake、Qt 6.7 或更高版本（Core、Gui、QML、Quick、Quick Controls、Multimedia 和 Test）、Kirigami 6.14 或更高版本、OpenCV、ONNX Runtime C++ 库、FFmpeg 6.1 或更高版本的开发库及 `pkg-config`。运行测试还需要 `ffmpeg` 和 `ffprobe` 命令。Qt 和 Kirigami 应针对同一 Qt 版本构建；非系统安装还需要将 Kirigami 的 QML 模块目录加入 `QML_IMPORT_PATH`。
+
+```sh
+cmake -S linux -B build-linux \
+  -DCMAKE_PREFIX_PATH="/path/to/qt;/path/to/kirigami" \
+  -DONNXRUNTIME_ROOT=/path/to/onnxruntime
+cmake --build build-linux
+ctest --test-dir build-linux --output-on-failure
+QML_IMPORT_PATH=/path/to/kirigami/qml ./build-linux/facemagic
+```
+
+使用系统安装的 Kirigami 时通常不需要设置 `QML_IMPORT_PATH`。可通过 `cmake --install build-linux --prefix /your/install/prefix` 安装程序、桌面入口和图标；运行时仍需能找到 Qt、Kirigami、ONNX Runtime 和其他动态库。可选测试通过 `FACEMAGIC_TEST_MODEL_DIR` 指向模型目录来验证空白图片的无脸错误；同时将 `FACEMAGIC_TEST_FACE_IMAGE` 指向有权使用的单人正脸图片，可测试实际的图片及短视频处理。
+
 ## GitHub Actions
 
-`iOS` 工作流使用 Xcode 26.2 / iOS 26 SDK 构建 iOS 真机 arm64 应用和静态引擎，并上传 `FaceMagic` IPA 工件。`macOS` 工作流使用 Mac Catalyst 构建 macOS 版 `FaceMagic.app`，并上传 `FaceMagic-macOS` 工件。`iOS Tests` 工作流在同一个 job 的 iOS 26.2 模拟器中依次运行引擎 smoke test、人脸处理测试和视频节奏测试。CI 分别缓存或校验 OpenCV 和 ONNX Runtime 下载包。构建产物未签名，不能绕过 Apple 平台的签名或 Gatekeeper 限制直接分发；需要有效签名和描述文件。CI 不包含模型、实际融合效果测试或真机测试。
+`iOS` 工作流使用 Xcode 26.2 / iOS 26 SDK 构建 iOS 真机 arm64 应用和静态引擎，并上传 `FaceMagic` IPA 工件。`macOS` 工作流使用 Mac Catalyst 构建 macOS 版 `FaceMagic.app`，并上传 `FaceMagic-macOS` 工件。`iOS Tests` 工作流在同一个 job 的 iOS 26.2 模拟器中依次运行引擎 smoke test、人脸处理测试和视频节奏测试。Apple 构建产物未签名，不能绕过平台的签名或 Gatekeeper 限制直接分发；需要有效签名和描述文件。
+
+`Linux` 工作流在 Ubuntu 24.04 x86-64 上构建 Qt 6 / Kirigami 桌面版，运行 CTest 和无显示器启动检查，并上传 `FaceMagic-linux-x86_64` 压缩包。压缩包包含程序、桌面入口、图标和 ONNX Runtime，**不是自包含安装包**：目标系统仍需兼容的 Qt 6、Kirigami 6、OpenCV 和 FFmpeg 等运行库，并须能找到压缩包中的 ONNX Runtime 库。CI 缓存或校验 ONNX Runtime 下载包，不包含模型、真实融合效果测试或真机测试。
 
 ### 在浏览器中预览
 

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=FaceMagic
+Comment=Local face fusion for images and video
+Exec=facemagic
+Icon=com.facemagic.app
+Terminal=false
+Categories=Graphics;Photography;
