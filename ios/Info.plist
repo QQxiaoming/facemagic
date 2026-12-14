@@ -16,6 +16,7 @@
     <key>NSPhotoLibraryAddUsageDescription</key><string>需要将融合结果保存到您的照片图库。</string>
     <key>UIFileSharingEnabled</key><true/>
     <key>LSSupportsOpeningDocumentsInPlace</key><true/>
+    <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>UILaunchScreen</key><dict/>
     <key>UISupportedInterfaceOrientations</key>
     <array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>

@@ -58,7 +58,7 @@
   <rect x="408" y="458" width="712" height="154" rx="16" fill="#131820"/>
   <rect x="430" y="476" width="212" height="118" rx="12" fill="#394553"/>
   <circle cx="536" cy="526" r="26" fill="#667388"/>
-  <path d="M470 578c10-27 28-40 54-40s44 13 54 40" fill="#667388"/>
+  <path d="M484 578c0-22 14-38 32-42l10 8c6 5 14 5 20 0l10-8c18 4 32 20 32 42z" fill="#667388"/>
   <text x="680" y="518" class="body">融合结果画面</text>
   <text x="680" y="550" class="small muted">照片完成后显示结果图</text>
   <text x="680" y="578" class="small muted">视频处理中实时更新结果帧</text>
