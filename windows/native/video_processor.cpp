@@ -116,15 +116,16 @@ int swsColorSpace(AVColorSpace value) {
     }
 }
 
-bool fullRange(const AVFrame *frame, const AVCodecContext *decoder) {
+bool fullRange(const AVFrame *frame, const AVCodecContext *decoder, AVColorRange streamRange) {
     const auto format = static_cast<AVPixelFormat>(frame->format);
     const AVPixFmtDescriptor *descriptor = av_pix_fmt_desc_get(format);
     if ((descriptor && (descriptor->flags & AV_PIX_FMT_FLAG_RGB)) ||
         format == AV_PIX_FMT_YUVJ420P || format == AV_PIX_FMT_YUVJ422P ||
         format == AV_PIX_FMT_YUVJ444P || format == AV_PIX_FMT_YUVJ440P ||
         format == AV_PIX_FMT_YUVJ411P) return true;
-    const AVColorRange range = frame->color_range == AVCOL_RANGE_UNSPECIFIED
-                                   ? decoder->color_range : frame->color_range;
+    AVColorRange range = frame->color_range;
+    if (range == AVCOL_RANGE_UNSPECIFIED) range = decoder->color_range;
+    if (range == AVCOL_RANGE_UNSPECIFIED) range = streamRange;
     return range == AVCOL_RANGE_JPEG;
 }
 
@@ -212,10 +213,16 @@ void processVideo(const std::string &inputPath, const std::string &outputPath,
     }
     media.encoder->bit_rate = std::max<int64_t>(media.decoder->bit_rate, 4000000);
     media.encoder->sample_aspect_ratio = media.decoder->sample_aspect_ratio;
-    media.encoder->color_primaries = media.decoder->color_primaries;
-    media.encoder->color_trc = media.decoder->color_trc;
-    media.encoder->colorspace = colorSpace(media.decoder->colorspace);
-    media.encoder->color_range = media.decoder->color_range == AVCOL_RANGE_JPEG
+    media.encoder->color_primaries = media.decoder->color_primaries == AVCOL_PRI_UNSPECIFIED
+                                         ? inputVideo->codecpar->color_primaries : media.decoder->color_primaries;
+    media.encoder->color_trc = media.decoder->color_trc == AVCOL_TRC_UNSPECIFIED
+                                   ? inputVideo->codecpar->color_trc : media.decoder->color_trc;
+    const AVColorSpace streamSpace = media.decoder->colorspace == AVCOL_SPC_UNSPECIFIED
+                                         ? inputVideo->codecpar->color_space : media.decoder->colorspace;
+    media.encoder->colorspace = colorSpace(streamSpace);
+    const AVColorRange streamRange = media.decoder->color_range == AVCOL_RANGE_UNSPECIFIED
+                                         ? inputVideo->codecpar->color_range : media.decoder->color_range;
+    media.encoder->color_range = streamRange == AVCOL_RANGE_JPEG
                                      ? AVCOL_RANGE_JPEG : AVCOL_RANGE_MPEG;
     if (media.output->oformat->flags & AVFMT_GLOBALHEADER) media.encoder->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
     AVDictionary *options = nullptr;
@@ -322,10 +329,11 @@ void processVideo(const std::string &inputPath, const std::string &outputPath,
             throw std::runtime_error("视频帧时间戳超出编码器的时间精度。");
         }
         previousEncoderPts = encoderPts;
-        const AVColorSpace inputSpace = media.decoded->colorspace == AVCOL_SPC_UNSPECIFIED
-                                            ? media.decoder->colorspace : media.decoded->colorspace;
+        AVColorSpace inputSpace = media.decoded->colorspace;
+        if (inputSpace == AVCOL_SPC_UNSPECIFIED) inputSpace = media.decoder->colorspace;
+        if (inputSpace == AVCOL_SPC_UNSPECIFIED) inputSpace = inputVideo->codecpar->color_space;
         const auto format = static_cast<AVPixelFormat>(media.decoded->format);
-        const int range = fullRange(media.decoded, media.decoder);
+        const int range = fullRange(media.decoded, media.decoder, inputVideo->codecpar->color_range);
         if (!media.toBgr || format != previousFormat || inputSpace != previousSpace || range != previousRange) {
             sws_freeContext(media.toBgr);
             media.toBgr = nullptr;
