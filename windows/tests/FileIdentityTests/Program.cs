@@ -12,6 +12,7 @@ internal static class Program
     private static void Main()
     {
         string root = Path.Combine(Path.GetTempPath(), "FaceMagic-file-identity-" + Guid.NewGuid().ToString("N"));
+        string junction = Path.Combine(root, "junction");
         Directory.CreateDirectory(root);
         try
         {
@@ -31,7 +32,6 @@ internal static class Program
             if (!FileIdentity.IsSameFile(input, hardLink))
                 throw new Exception("File identity failed for a hard link.");
 
-            string junction = Path.Combine(root, "junction");
             using (Process process = Process.Start(new ProcessStartInfo("cmd.exe")
             {
                 UseShellExecute = false,
@@ -53,6 +53,7 @@ internal static class Program
         }
         finally
         {
+            if (Directory.Exists(junction)) Directory.Delete(junction);
             Directory.Delete(root, true);
         }
     }
