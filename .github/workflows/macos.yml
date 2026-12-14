@@ -126,12 +126,12 @@ jobs:
           app="$(find engine/build-macos -type d -name FaceMagic.app -print -quit)"
           test -n "$app"
           test -x "$app/Contents/MacOS/FaceMagic"
-          cd "$(dirname "$app")"
-          zip -qry "$RUNNER_TEMP/FaceMagic-macOS.zip" "$(basename "$app")"
+          hdiutil create -volname "FaceMagic" -srcfolder "$app" \
+            -ov -format UDZO "$RUNNER_TEMP/FaceMagic-macOS.dmg"
 
       - name: Upload app
         uses: actions/upload-artifact@v6
         with:
           name: FaceMagic-macOS
-          path: ${{ runner.temp }}/FaceMagic-macOS.zip
+          path: ${{ runner.temp }}/FaceMagic-macOS.dmg
           if-no-files-found: error
