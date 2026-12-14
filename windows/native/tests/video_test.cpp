@@ -31,16 +31,16 @@ int run(const std::vector<std::filesystem::path> &args) {
                         std::abs(int(pixel[2]) - 245) > 20) {
                         throw std::runtime_error("Incorrect video frame colors");
                     }
-                    if (mode == "rotation") {
-                        if (reference.empty() || reference.size() != frame.size()) {
-                            throw std::runtime_error("Incorrect rotation reference");
-                        }
-                        const cv::Vec3b actual = frame.at<cv::Vec3b>(10, 10);
-                        const cv::Vec3b expected = reference.at<cv::Vec3b>(10, 10);
-                        for (int c = 0; c < 3; ++c) {
-                            if (std::abs(int(actual[c]) - int(expected[c])) > 20) {
-                                throw std::runtime_error("Video inference frame was not rotated correctly");
-                            }
+                }
+                if (mode == "rotation") {
+                    if (reference.empty() || reference.size() != frame.size()) {
+                        throw std::runtime_error("Incorrect rotation reference");
+                    }
+                    const cv::Vec3b actual = frame.at<cv::Vec3b>(10, 10);
+                    const cv::Vec3b expected = reference.at<cv::Vec3b>(10, 10);
+                    for (int c = 0; c < 3; ++c) {
+                        if (std::abs(int(actual[c]) - int(expected[c])) > 20) {
+                            throw std::runtime_error("Video inference frame was not rotated correctly");
                         }
                     }
                 }
