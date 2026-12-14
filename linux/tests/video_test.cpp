@@ -1,0 +1,153 @@
+#include "video_processor.h"
+
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QProcess>
+#include <QTemporaryDir>
+#include <QtTest>
+
+#include <atomic>
+#include <cmath>
+#include <stdexcept>
+
+namespace {
+QByteArray run(const QString &program, const QStringList &arguments) {
+    QProcess process;
+    process.start(program, arguments);
+    if (!process.waitForStarted() || !process.waitForFinished(30000) ||
+        process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0) {
+        throw std::runtime_error(QStringLiteral("%1 failed: %2")
+                                     .arg(program, QString::fromUtf8(process.readAllStandardError()))
+                                     .toStdString());
+    }
+    return process.readAllStandardOutput();
+}
+
+QJsonObject probe(const QString &file, const QStringList &args) {
+    QStringList command = {QStringLiteral("-v"), QStringLiteral("error")};
+    command += args;
+    command += {QStringLiteral("-of"), QStringLiteral("json"), file};
+    return QJsonDocument::fromJson(run(QStringLiteral("ffprobe"), command)).object();
+}
+}
+
+class VideoTest : public QObject {
+    Q_OBJECT
+private slots:
+    void preservesVariableTimestampsAndAudio();
+    void preservesRotation();
+    void reportsCancellationAndNoFaces();
+};
+
+void VideoTest::preservesVariableTimestampsAndAudio() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString input = directory.filePath(QStringLiteral("input.mp4"));
+    const QString output = directory.filePath(QStringLiteral("output.mp4"));
+    run(QStringLiteral("ffmpeg"), {
+        "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=64x64:rate=5:duration=1",
+        "-itsoffset", "0.25", "-f", "lavfi", "-i", "sine=frequency=440:duration=1",
+        "-vf", "select=not(eq(n\\,2))", "-fps_mode", "vfr", "-c:v", "mpeg4",
+        "-c:a", "aac", "-y", input
+    });
+
+    std::atomic_bool cancelled{false};
+    int calls = 0;
+    processVideo(input, output,
+        [&calls](const cv::Mat &frame, cv::Mat &result) {
+            ++calls;
+            result = frame.clone();
+            return true;
+        }, cancelled, [](double, const QString &) {}, [](const QImage &) {});
+    QCOMPARE(calls, 4);
+
+    const QStringList frameArgs = {"-select_streams", "v:0", "-show_entries",
+                                   "frame=best_effort_timestamp_time"};
+    const QJsonArray inputFrames = probe(input, frameArgs).value("frames").toArray();
+    const QJsonArray outputFrames = probe(output, frameArgs).value("frames").toArray();
+    QCOMPARE(outputFrames.size(), inputFrames.size());
+    for (qsizetype i = 0; i < inputFrames.size(); ++i) {
+        const double before = inputFrames[i].toObject().value("best_effort_timestamp_time").toString().toDouble();
+        const double after = outputFrames[i].toObject().value("best_effort_timestamp_time").toString().toDouble();
+        QVERIFY2(std::abs(before - after) < 0.001, "Video frame timestamp changed");
+    }
+    const QStringList audioArgs = {"-select_streams", "a:0", "-show_entries",
+                                   "stream=codec_name,start_time,duration"};
+    const QJsonArray inputAudio = probe(input, audioArgs).value("streams").toArray();
+    const QJsonArray outputAudio = probe(output, audioArgs).value("streams").toArray();
+    QCOMPARE(inputAudio.size(), 1);
+    QCOMPARE(outputAudio.size(), 1);
+    QCOMPARE(outputAudio[0].toObject().value("codec_name"), inputAudio[0].toObject().value("codec_name"));
+    for (const QString &field : {QStringLiteral("start_time"), QStringLiteral("duration")}) {
+        const double before = inputAudio[0].toObject().value(field).toString().toDouble();
+        const double after = outputAudio[0].toObject().value(field).toString().toDouble();
+        QVERIFY2(std::abs(before - after) < 0.03, qPrintable(field + " changed"));
+    }
+}
+
+void VideoTest::preservesRotation() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString imagePath = directory.filePath("corners.png");
+    const QString unrotated = directory.filePath("unrotated.mp4");
+    const QString input = directory.filePath("rotated.mp4");
+    const QString reference = directory.filePath("reference.png");
+    const QString output = directory.filePath("output.mp4");
+    QImage image(96, 64, QImage::Format_RGB32);
+    for (int y = 0; y < image.height(); ++y) {
+        for (int x = 0; x < image.width(); ++x) {
+            image.setPixelColor(x, y, y < 32 ? (x < 48 ? Qt::red : Qt::green)
+                                             : (x < 48 ? Qt::blue : Qt::yellow));
+        }
+    }
+    QVERIFY(image.save(imagePath));
+    run("ffmpeg", {"-hide_banner", "-loglevel", "error", "-loop", "1", "-i", imagePath,
+                   "-t", "1", "-r", "1", "-c:v", "mpeg4", "-y", unrotated});
+    run("ffmpeg", {"-hide_banner", "-loglevel", "error", "-display_rotation", "90",
+                   "-i", unrotated, "-c", "copy", "-y", input});
+    run("ffmpeg", {"-hide_banner", "-loglevel", "error", "-i", input, "-frames:v", "1", "-y", reference});
+    const QImage expected(reference);
+    QVERIFY(!expected.isNull());
+    QCOMPARE(expected.size(), QSize(64, 96));
+    bool matches = false;
+    std::atomic_bool cancelled{false};
+    processVideo(input, output, [&expected, &matches](const cv::Mat &frame, cv::Mat &result) {
+        if (frame.cols == expected.width() && frame.rows == expected.height()) {
+            const cv::Vec3b pixel = frame.at<cv::Vec3b>(10, 10);
+            const QColor expectedPixel = expected.pixelColor(10, 10);
+            matches = std::abs(pixel[0] - expectedPixel.blue()) < 20 &&
+                      std::abs(pixel[1] - expectedPixel.green()) < 20 &&
+                      std::abs(pixel[2] - expectedPixel.red()) < 20;
+        }
+        result = frame.clone();
+        return true;
+    }, cancelled, [](double, const QString &) {}, [](const QImage &) {});
+    QVERIFY2(matches, "The frame supplied for inference is not correctly rotated");
+    run("ffmpeg", {"-hide_banner", "-loglevel", "error", "-i", output, "-frames:v", "1",
+                   "-y", directory.filePath("output.png")});
+    QCOMPARE(QImage(directory.filePath("output.png")).size(), expected.size());
+}
+
+void VideoTest::reportsCancellationAndNoFaces() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString input = directory.filePath(QStringLiteral("input.mp4"));
+    run(QStringLiteral("ffmpeg"), {
+        "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=size=64x64:rate=1:duration=1",
+        "-c:v", "mpeg4", "-y", input
+    });
+    std::atomic_bool cancelled{false};
+    const auto noFace = [](const cv::Mat &, cv::Mat &) { return false; };
+    const auto progress = [](double, const QString &) {};
+    const auto preview = [](const QImage &) {};
+    QVERIFY_EXCEPTION_THROWN(processVideo(input, directory.filePath("no-face.mp4"), noFace,
+                                         cancelled, progress, preview), std::runtime_error);
+    cancelled = true;
+    QVERIFY_EXCEPTION_THROWN(processVideo(input, directory.filePath("cancelled.mp4"), noFace,
+                                         cancelled, progress, preview), std::runtime_error);
+}
+
+QTEST_GUILESS_MAIN(VideoTest)
+#include "video_test.moc"
