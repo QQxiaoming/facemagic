@@ -29,7 +29,9 @@ int run(const std::vector<std::filesystem::path> &args) {
                     if (std::abs(int(pixel[0]) - 185) > 20 ||
                         std::abs(int(pixel[1]) - 35) > 20 ||
                         std::abs(int(pixel[2]) - 245) > 20) {
-                        throw std::runtime_error("Incorrect video frame colors");
+                        throw std::runtime_error("Incorrect video frame colors: BGR " +
+                            std::to_string(pixel[0]) + "," + std::to_string(pixel[1]) + "," +
+                            std::to_string(pixel[2]));
                     }
                 }
                 if (mode == "rotation") {

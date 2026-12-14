@@ -3,6 +3,7 @@
 #include "video_processor.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdio>
 #include <filesystem>
@@ -11,6 +12,12 @@
 #include <vector>
 
 namespace {
+constexpr std::array<const char *, 7> RequiredModels = {
+    "yoloface_8n.onnx", "2dfan4.onnx", "arcface_w600k_r50.onnx",
+    "fairface.onnx", "inswapper_128_fp16.onnx", "gfpgan_1.4.onnx",
+    "styleganex_age.onnx"
+};
+
 void progress(double value, const std::string &message) {
     std::fprintf(stdout, "FM_PROGRESS\t%d\t%s\n",
                  static_cast<int>(std::clamp(value, 0.0, 1.0) * 100), message.c_str());
@@ -41,6 +48,12 @@ int run(const std::vector<std::filesystem::path> &args) {
         }
         progress(0, "正在读取源照片…");
         const cv::Mat source = readImage(args[3]);
+        for (const char *name : RequiredModels) {
+            const auto path = args[2] / name;
+            if (!std::filesystem::is_regular_file(path)) {
+                throw std::runtime_error("缺少模型文件：" + path.u8string());
+            }
+        }
         FaceFusion engine(args[2].u8string());
         if (args[1] == "video") {
             if (engine.setSource(source) != 0) throw std::runtime_error("源照片中未检测到人脸。");
