@@ -56,7 +56,7 @@ ctest --test-dir engine/build --output-on-failure
 
 ## GitHub Actions
 
-`iOS` 工作流使用 Xcode 26.2 / iOS 26 SDK 构建 iOS 真机 arm64 应用和静态引擎，并上传 `FaceMagic` IPA 工件。`macOS` 工作流使用 Mac Catalyst 构建 macOS 版 `FaceMagic.app`，并上传 `FaceMagic-macOS` 工件。`iOS Tests` 工作流将引擎 smoke test、人脸处理测试和视频节奏测试拆成独立 job，在 iOS 26.2 模拟器中运行。CI 分别缓存或校验 OpenCV 和 ONNX Runtime 下载包。构建产物未签名，不能绕过 Apple 平台的签名或 Gatekeeper 限制直接分发；需要有效签名和描述文件。CI 不包含模型、实际融合效果测试或真机测试。
+`iOS` 工作流使用 Xcode 26.2 / iOS 26 SDK 构建 iOS 真机 arm64 应用和静态引擎，并上传 `FaceMagic` IPA 工件。`macOS` 工作流使用 Mac Catalyst 构建 macOS 版 `FaceMagic.app`，并上传 `FaceMagic-macOS` 工件。`iOS Tests` 工作流在同一个 job 的 iOS 26.2 模拟器中依次运行引擎 smoke test、人脸处理测试和视频节奏测试。CI 分别缓存或校验 OpenCV 和 ONNX Runtime 下载包。构建产物未签名，不能绕过 Apple 平台的签名或 Gatekeeper 限制直接分发；需要有效签名和描述文件。CI 不包含模型、实际融合效果测试或真机测试。
 
 ### 在浏览器中预览
 
