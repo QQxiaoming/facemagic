@@ -6,6 +6,7 @@
 
 int main(int argc, char **argv) {
     QGuiApplication app(argc, argv);
+    app.setDesktopFileName(QStringLiteral("com.facemagic.app"));
     QCoreApplication::setOrganizationName("FaceMagic");
     QCoreApplication::setApplicationName("FaceMagic");
 

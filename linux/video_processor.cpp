@@ -349,8 +349,8 @@ void processVideo(const QString &inputPath, const QString &outputPath,
             previousRange = range;
         }
         cv::Mat bgr(media.encoder->height, media.encoder->width, CV_8UC3);
-        uint8_t *planes[] = {bgr.data};
-        int strides[] = {static_cast<int>(bgr.step)};
+        uint8_t *planes[4] = {bgr.data};
+        int strides[4] = {static_cast<int>(bgr.step)};
         if (sws_scale(media.toBgr, media.decoded->data, media.decoded->linesize, 0,
                       media.decoded->height, planes, strides) != media.encoder->height) {
             throw std::runtime_error("无法转换视频帧。");
@@ -368,8 +368,8 @@ void processVideo(const QString &inputPath, const QString &outputPath,
         }
         checkCancelled(cancelled);
         check(av_frame_make_writable(media.encoded), "准备输出帧");
-        const uint8_t *bgrPlanes[] = {bgr.data};
-        const int bgrStrides[] = {static_cast<int>(bgr.step)};
+        const uint8_t *bgrPlanes[4] = {bgr.data};
+        const int bgrStrides[4] = {static_cast<int>(bgr.step)};
         if (sws_scale(media.fromBgr, bgrPlanes, bgrStrides, 0, bgr.rows,
                       media.encoded->data, media.encoded->linesize) != media.encoder->height) {
             throw std::runtime_error("无法转换输出视频帧。");
