@@ -1,0 +1,101 @@
+name: macOS
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build macOS Catalyst app
+    runs-on: macos-15-intel
+    env:
+      OPENCV_VERSION: 4.10.0
+      OPENCV_SHA256: cbd21c62a4cfdd4cfe7e69c8601d23976e2d2bd05a912d0759debb3052c257db
+      ONNX_VERSION: 1.21.0
+      ONNX_SHA256: 359b4782cfa2e288e6c4bbb9da1c231b085fb8e0d149faf8c3c843f54576559b
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Select Xcode 26.2
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: '26.2'
+
+      - name: Cache dependencies
+        id: deps-cache
+        uses: actions/cache@v5
+        with:
+          path: |
+            ${{ runner.temp }}/facemagic-macos-deps/opencv.zip
+            ${{ runner.temp }}/facemagic-macos-deps/onnx.nupkg
+          key: macos-deps-${{ env.OPENCV_VERSION }}-${{ env.OPENCV_SHA256 }}-${{ env.ONNX_VERSION }}-${{ env.ONNX_SHA256 }}
+
+      - name: Download dependencies
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          deps="$RUNNER_TEMP/facemagic-macos-deps"
+          mkdir -p "$deps"
+          curl --fail --location --retry 3 --connect-timeout 30 \
+            -o "$deps/opencv.zip" \
+            "https://github.com/opencv/opencv/releases/download/$OPENCV_VERSION/opencv-$OPENCV_VERSION-ios-framework.zip"
+          curl --fail --location --retry 3 --connect-timeout 30 \
+            -o "$deps/onnx.nupkg" \
+            "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/$ONNX_VERSION/microsoft.ml.onnxruntime.$ONNX_VERSION.nupkg"
+
+      - name: Verify and extract dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          deps="$RUNNER_TEMP/facemagic-macos-deps"
+          mkdir -p "$deps/opencv" "$deps/onnx"
+          echo "$OPENCV_SHA256  $deps/opencv.zip" | shasum -a 256 -c -
+          unzip -q "$deps/opencv.zip" -d "$deps/opencv"
+          opencv_framework="$(find "$deps/opencv" -type d -name opencv2.framework -print -quit)"
+          test -n "$opencv_framework"
+          echo "OPENCV_FRAMEWORK=$opencv_framework" >> "$GITHUB_ENV"
+          echo "$ONNX_SHA256  $deps/onnx.nupkg" | shasum -a 256 -c -
+          unzip -p "$deps/onnx.nupkg" runtimes/ios/native/onnxruntime.xcframework.zip > "$deps/onnx-ios.zip"
+          unzip -q "$deps/onnx-ios.zip" -d "$deps/onnx"
+          onnx_framework="$deps/onnx/onnxruntime.xcframework/ios-arm64_x86_64-maccatalyst/onnxruntime.framework"
+          test -d "$onnx_framework"
+          echo "ONNX_FRAMEWORK=$onnx_framework" >> "$GITHUB_ENV"
+
+      - name: Configure and build
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake -S engine -B engine/build-macos -G Xcode \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_SYSROOT=maccatalyst \
+            -DCMAKE_OSX_ARCHITECTURES=x86_64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 \
+            -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO \
+            -DCMAKE_XCODE_ATTRIBUTE_SUPPORTS_MACCATALYST=YES \
+            -DBUILD_TESTING=OFF \
+            -DFACEMAGIC_BUILD_APP=ON \
+            -DOPENCV_FRAMEWORK="$OPENCV_FRAMEWORK" \
+            -DONNXRUNTIME_INCLUDE_DIR="$ONNX_FRAMEWORK/Headers" \
+            -DONNXRUNTIME_LIBRARY="$ONNX_FRAMEWORK/onnxruntime"
+          cmake --build engine/build-macos --config Release
+
+      - name: Package app
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="$(find engine/build-macos -type d -name FaceMagic.app -print -quit)"
+          test -n "$app"
+          test -x "$app/Contents/MacOS/FaceMagic"
+          cd "$(dirname "$app")"
+          zip -qry "$RUNNER_TEMP/FaceMagic-macOS.zip" "$(basename "$app")"
+
+      - name: Upload app
+        uses: actions/upload-artifact@v6
+        with:
+          name: FaceMagic-macOS
+          path: ${{ runner.temp }}/FaceMagic-macOS.zip
+          if-no-files-found: error

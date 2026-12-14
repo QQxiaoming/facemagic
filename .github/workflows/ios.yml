@@ -8,8 +8,8 @@ on:
   workflow_dispatch:
 
 jobs:
-  build-engine:
-    name: Build iOS device engine
+  build:
+    name: Build iOS device app and engine
     runs-on: macos-15-intel
     env:
       OPENCV_VERSION: 4.10.0
@@ -38,42 +38,34 @@ jobs:
           path: ${{ runner.temp }}/facemagic-deps/onnx.nupkg
           key: ios-onnx-${{ env.ONNX_VERSION }}-${{ env.ONNX_SHA256 }}
 
-      - name: Download OpenCV
-        if: steps.opencv-cache.outputs.cache-hit != 'true'
+      - name: Download dependencies
+        if: steps.opencv-cache.outputs.cache-hit != 'true' || steps.onnx-cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/facemagic-deps"
-          curl --fail --location --retry 3 --connect-timeout 30 \
-            -o "$RUNNER_TEMP/facemagic-deps/opencv.zip" \
-            "https://github.com/opencv/opencv/releases/download/$OPENCV_VERSION/opencv-$OPENCV_VERSION-ios-framework.zip"
+          if [[ ! -f "$RUNNER_TEMP/facemagic-deps/opencv.zip" ]]; then
+            curl --fail --location --retry 3 --connect-timeout 30 \
+              -o "$RUNNER_TEMP/facemagic-deps/opencv.zip" \
+              "https://github.com/opencv/opencv/releases/download/$OPENCV_VERSION/opencv-$OPENCV_VERSION-ios-framework.zip"
+          fi
+          if [[ ! -f "$RUNNER_TEMP/facemagic-deps/onnx.nupkg" ]]; then
+            curl --fail --location --retry 3 --connect-timeout 30 \
+              -o "$RUNNER_TEMP/facemagic-deps/onnx.nupkg" \
+              "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/$ONNX_VERSION/microsoft.ml.onnxruntime.$ONNX_VERSION.nupkg"
+          fi
 
-      - name: Download ONNX Runtime
-        if: steps.onnx-cache.outputs.cache-hit != 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/facemagic-deps"
-          curl --fail --location --retry 3 --connect-timeout 30 \
-            -o "$RUNNER_TEMP/facemagic-deps/onnx.nupkg" \
-            "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/$ONNX_VERSION/microsoft.ml.onnxruntime.$ONNX_VERSION.nupkg"
-
-      - name: Verify and extract iOS dependencies
+      - name: Verify and extract dependencies
         shell: bash
         run: |
           set -euo pipefail
           deps="$RUNNER_TEMP/facemagic-deps"
           mkdir -p "$deps/opencv" "$deps/onnx"
-
           echo "$OPENCV_SHA256  $deps/opencv.zip" | shasum -a 256 -c -
           unzip -q "$deps/opencv.zip" -d "$deps/opencv"
           opencv_framework="$(find "$deps/opencv" -type d -name opencv2.framework -print -quit)"
-          if [[ -z "$opencv_framework" ]]; then
-            echo "OpenCV framework was not found in the archive" >&2
-            exit 1
-          fi
+          test -n "$opencv_framework"
           echo "OPENCV_FRAMEWORK=$opencv_framework" >> "$GITHUB_ENV"
-
           echo "$ONNX_SHA256  $deps/onnx.nupkg" | shasum -a 256 -c -
           unzip -p "$deps/onnx.nupkg" runtimes/ios/native/onnxruntime.xcframework.zip > "$deps/onnx-ios.zip"
           unzip -q "$deps/onnx-ios.zip" -d "$deps/onnx"
@@ -104,7 +96,6 @@ jobs:
           mkdir -p "$RUNNER_TEMP/ipa/Payload"
           cp -R engine/build-ios/Release-iphoneos/FaceMagic.app "$RUNNER_TEMP/ipa/Payload/"
           test -x "$RUNNER_TEMP/ipa/Payload/FaceMagic.app/FaceMagic"
-          test -f "$RUNNER_TEMP/ipa/Payload/FaceMagic.app/Info.plist"
           test -f "$RUNNER_TEMP/ipa/Payload/FaceMagic.app/Assets.car"
           test "$(plutil -extract CFBundleIcons.CFBundlePrimaryIcon.CFBundleIconName raw -o - "$RUNNER_TEMP/ipa/Payload/FaceMagic.app/Info.plist")" = AppIcon
           cd "$RUNNER_TEMP/ipa"
@@ -113,65 +104,6 @@ jobs:
       - name: Upload IPA
         uses: actions/upload-artifact@v6
         with:
+          name: FaceMagic
           path: ${{ runner.temp }}/FaceMagic.ipa
           if-no-files-found: error
-
-      - name: Build simulator app
-        shell: bash
-        run: |
-          set -euo pipefail
-          onnx="$RUNNER_TEMP/facemagic-deps/onnx/onnxruntime.xcframework/ios-arm64_x86_64-simulator/onnxruntime.framework"
-          arch="$(uname -m)"
-          cmake -S engine -B engine/build-simulator -G Xcode \
-            -DCMAKE_SYSTEM_NAME=iOS \
-            -DCMAKE_OSX_SYSROOT=iphonesimulator \
-            -DCMAKE_OSX_ARCHITECTURES="$arch" \
-            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
-            -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO \
-            -DBUILD_TESTING=ON \
-            -DFACEMAGIC_BUILD_APP=ON \
-            -DOPENCV_FRAMEWORK="$OPENCV_FRAMEWORK" \
-            -DONNXRUNTIME_INCLUDE_DIR="$onnx/Headers" \
-            -DONNXRUNTIME_LIBRARY="$onnx/onnxruntime"
-          cmake --build engine/build-simulator --config Release --target FaceMagic
-
-      - name: Package simulator app
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd engine/build-simulator/Release-iphonesimulator
-          test -x FaceMagic.app/FaceMagic
-          test -f FaceMagic.app/Info.plist
-          zip -qry "$RUNNER_TEMP/FaceMagic-simulator.zip" FaceMagic.app
-
-      - name: Upload simulator app
-        uses: actions/upload-artifact@v6
-        with:
-          name: FaceMagic-simulator
-          path: ${{ runner.temp }}/FaceMagic-simulator.zip
-          if-no-files-found: error
-
-      - name: Build and run simulator tests
-        shell: bash
-        run: |
-          set -euo pipefail
-          cmake --build engine/build-simulator --config Release --target engine_smoke_test face_processor_test video_audio_pacing_test
-          device="$(xcrun simctl list devices available --json | python3 -c '
-          import json, sys
-          data = json.load(sys.stdin)
-          devices = [
-              device["udid"]
-              for runtime, runtime_devices in data["devices"].items()
-              if runtime.endswith("iOS-26-2")
-              for device in runtime_devices
-              if "iPhone" in device["name"]
-          ]
-          if not devices:
-              raise SystemExit("No iOS 26.2 iPhone simulator is available")
-          print(devices[0])
-          ')"
-          xcrun simctl boot "$device"
-          xcrun simctl bootstatus "$device" -b
-          xcrun simctl spawn "$device" "$GITHUB_WORKSPACE/engine/build-simulator/Release-iphonesimulator/engine_smoke_test.app/engine_smoke_test"
-          xcrun simctl spawn "$device" "$GITHUB_WORKSPACE/engine/build-simulator/Release-iphonesimulator/face_processor_test.app/face_processor_test"
-          xcrun simctl spawn "$device" "$GITHUB_WORKSPACE/engine/build-simulator/Release-iphonesimulator/video_audio_pacing_test.app/video_audio_pacing_test"

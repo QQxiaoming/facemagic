@@ -1,0 +1,140 @@
+name: iOS Tests
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+env:
+  OPENCV_VERSION: 4.10.0
+  OPENCV_SHA256: cbd21c62a4cfdd4cfe7e69c8601d23976e2d2bd05a912d0759debb3052c257db
+  ONNX_VERSION: 1.21.0
+  ONNX_SHA256: 359b4782cfa2e288e6c4bbb9da1c231b085fb8e0d149faf8c3c843f54576559b
+
+jobs:
+  engine-smoke:
+    name: Engine smoke test
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v6
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: '26.2'
+      - name: Download dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          deps="$RUNNER_TEMP/facemagic-tests-deps"
+          mkdir -p "$deps"
+          curl --fail --location --retry 3 --connect-timeout 30 -o "$deps/opencv.zip" \
+            "https://github.com/opencv/opencv/releases/download/$OPENCV_VERSION/opencv-$OPENCV_VERSION-ios-framework.zip"
+          curl --fail --location --retry 3 --connect-timeout 30 -o "$deps/onnx.nupkg" \
+            "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/$ONNX_VERSION/microsoft.ml.onnxruntime.$ONNX_VERSION.nupkg"
+          echo "$OPENCV_SHA256  $deps/opencv.zip" | shasum -a 256 -c -
+          echo "$ONNX_SHA256  $deps/onnx.nupkg" | shasum -a 256 -c -
+          unzip -q "$deps/opencv.zip" -d "$deps/opencv"
+          unzip -p "$deps/onnx.nupkg" runtimes/ios/native/onnxruntime.xcframework.zip > "$deps/onnx-ios.zip"
+          unzip -q "$deps/onnx-ios.zip" -d "$deps/onnx"
+          echo "OPENCV_FRAMEWORK=$(find "$deps/opencv" -type d -name opencv2.framework -print -quit)" >> "$GITHUB_ENV"
+
+      - name: Configure and run
+        shell: bash
+        run: |
+          set -euo pipefail
+          deps="$RUNNER_TEMP/facemagic-tests-deps"
+          onnx="$deps/onnx/onnxruntime.xcframework/ios-arm64_x86_64-simulator/onnxruntime.framework"
+          cmake -S engine -B engine/build-tests -G Xcode \
+            -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphonesimulator \
+            -DCMAKE_OSX_ARCHITECTURES="$(uname -m)" -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO -DBUILD_TESTING=ON \
+            -DFACEMAGIC_BUILD_APP=ON -DOPENCV_FRAMEWORK="$OPENCV_FRAMEWORK" \
+            -DONNXRUNTIME_INCLUDE_DIR="$onnx/Headers" -DONNXRUNTIME_LIBRARY="$onnx/onnxruntime"
+          cmake --build engine/build-tests --config Release --target engine_smoke_test
+          device="$(xcrun simctl list devices available --json | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(v["udid"] for r,vs in d["devices"].items() if r.endswith("iOS-26-2") for v in vs if "iPhone" in v["name"]))')"
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl spawn "$device" "$GITHUB_WORKSPACE/engine/build-tests/Release-iphonesimulator/engine_smoke_test.app/engine_smoke_test"
+
+  face-processor:
+    name: Face processor test
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v6
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: '26.2'
+      - name: Download dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          deps="$RUNNER_TEMP/facemagic-tests-deps"
+          mkdir -p "$deps"
+          curl --fail --location --retry 3 --connect-timeout 30 -o "$deps/opencv.zip" "https://github.com/opencv/opencv/releases/download/$OPENCV_VERSION/opencv-$OPENCV_VERSION-ios-framework.zip"
+          curl --fail --location --retry 3 --connect-timeout 30 -o "$deps/onnx.nupkg" "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/$ONNX_VERSION/microsoft.ml.onnxruntime.$ONNX_VERSION.nupkg"
+          echo "$OPENCV_SHA256  $deps/opencv.zip" | shasum -a 256 -c -
+          echo "$ONNX_SHA256  $deps/onnx.nupkg" | shasum -a 256 -c -
+          unzip -q "$deps/opencv.zip" -d "$deps/opencv"
+          unzip -p "$deps/onnx.nupkg" runtimes/ios/native/onnxruntime.xcframework.zip > "$deps/onnx-ios.zip"
+          unzip -q "$deps/onnx-ios.zip" -d "$deps/onnx"
+          echo "OPENCV_FRAMEWORK=$(find "$deps/opencv" -type d -name opencv2.framework -print -quit)" >> "$GITHUB_ENV"
+
+      - name: Configure and run
+        shell: bash
+        run: |
+          set -euo pipefail
+          deps="$RUNNER_TEMP/facemagic-tests-deps"
+          onnx="$deps/onnx/onnxruntime.xcframework/ios-arm64_x86_64-simulator/onnxruntime.framework"
+          cmake -S engine -B engine/build-tests -G Xcode \
+            -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphonesimulator \
+            -DCMAKE_OSX_ARCHITECTURES="$(uname -m)" -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO -DBUILD_TESTING=ON \
+            -DFACEMAGIC_BUILD_APP=ON -DOPENCV_FRAMEWORK="$OPENCV_FRAMEWORK" \
+            -DONNXRUNTIME_INCLUDE_DIR="$onnx/Headers" -DONNXRUNTIME_LIBRARY="$onnx/onnxruntime"
+          cmake --build engine/build-tests --config Release --target face_processor_test
+          device="$(xcrun simctl list devices available --json | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(v["udid"] for r,vs in d["devices"].items() if r.endswith("iOS-26-2") for v in vs if "iPhone" in v["name"]))')"
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl spawn "$device" "$GITHUB_WORKSPACE/engine/build-tests/Release-iphonesimulator/face_processor_test.app/face_processor_test"
+
+  video-pacing:
+    name: Video pacing test
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v6
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: '26.2'
+      - name: Download dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          deps="$RUNNER_TEMP/facemagic-tests-deps"
+          mkdir -p "$deps"
+          curl --fail --location --retry 3 --connect-timeout 30 -o "$deps/opencv.zip" "https://github.com/opencv/opencv/releases/download/$OPENCV_VERSION/opencv-$OPENCV_VERSION-ios-framework.zip"
+          curl --fail --location --retry 3 --connect-timeout 30 -o "$deps/onnx.nupkg" "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/$ONNX_VERSION/microsoft.ml.onnxruntime.$ONNX_VERSION.nupkg"
+          echo "$OPENCV_SHA256  $deps/opencv.zip" | shasum -a 256 -c -
+          echo "$ONNX_SHA256  $deps/onnx.nupkg" | shasum -a 256 -c -
+          unzip -q "$deps/opencv.zip" -d "$deps/opencv"
+          unzip -p "$deps/onnx.nupkg" runtimes/ios/native/onnxruntime.xcframework.zip > "$deps/onnx-ios.zip"
+          unzip -q "$deps/onnx-ios.zip" -d "$deps/onnx"
+          echo "OPENCV_FRAMEWORK=$(find "$deps/opencv" -type d -name opencv2.framework -print -quit)" >> "$GITHUB_ENV"
+
+      - name: Configure and run
+        shell: bash
+        run: |
+          set -euo pipefail
+          deps="$RUNNER_TEMP/facemagic-tests-deps"
+          onnx="$deps/onnx/onnxruntime.xcframework/ios-arm64_x86_64-simulator/onnxruntime.framework"
+          cmake -S engine -B engine/build-tests -G Xcode \
+            -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphonesimulator \
+            -DCMAKE_OSX_ARCHITECTURES="$(uname -m)" -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO -DBUILD_TESTING=ON \
+            -DFACEMAGIC_BUILD_APP=ON -DOPENCV_FRAMEWORK="$OPENCV_FRAMEWORK" \
+            -DONNXRUNTIME_INCLUDE_DIR="$onnx/Headers" -DONNXRUNTIME_LIBRARY="$onnx/onnxruntime"
+          cmake --build engine/build-tests --config Release --target video_audio_pacing_test
+          device="$(xcrun simctl list devices available --json | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(v["udid"] for r,vs in d["devices"].items() if r.endswith("iOS-26-2") for v in vs if "iPhone" in v["name"]))')"
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl spawn "$device" "$GITHUB_WORKSPACE/engine/build-tests/Release-iphonesimulator/video_audio_pacing_test.app/video_audio_pacing_test"
