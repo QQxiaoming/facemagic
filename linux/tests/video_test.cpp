@@ -41,8 +41,77 @@ private slots:
     void preservesColor_data();
     void preservesColor();
     void preservesRotation();
+    void preservesFirstAudioTrack();
+    void rejectsChangingHdrTransfer();
     void reportsCancellationAndNoFaces();
 };
+
+void VideoTest::preservesFirstAudioTrack() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString input = directory.filePath("audio.mp4");
+    const QString output = directory.filePath("output.mp4");
+    run("ffmpeg", {"-hide_banner", "-loglevel", "error",
+                   "-f", "lavfi", "-i", "color=size=64x64:rate=1:duration=1",
+                   "-f", "lavfi", "-i", "sine=frequency=440:duration=1",
+                   "-f", "lavfi", "-i", "sine=frequency=880:duration=1",
+                   "-map", "0:v", "-map", "1:a", "-map", "2:a",
+                   "-c:v", "mpeg4", "-c:a", "aac",
+                   "-disposition:a:0", "0", "-disposition:a:1", "default", "-y", input});
+    std::atomic_bool cancelled{false};
+    processVideo(input, output, [](const cv::Mat &frame, cv::Mat &result) {
+        result = frame.clone();
+        return true;
+    }, cancelled, [](double, const QString &) {}, [](const QImage &) {});
+    const QByteArray first = run("ffmpeg", {"-hide_banner", "-loglevel", "error",
+        "-i", input, "-map", "0:a:0", "-f", "s16le", "-"});
+    const QByteArray second = run("ffmpeg", {"-hide_banner", "-loglevel", "error",
+        "-i", input, "-map", "0:a:1", "-f", "s16le", "-"});
+    const QByteArray actual = run("ffmpeg", {"-hide_banner", "-loglevel", "error",
+        "-i", output, "-map", "0:a:0", "-f", "s16le", "-"});
+    QVERIFY(!first.isEmpty());
+    QVERIFY(first != second);
+    QCOMPARE(actual, first);
+}
+
+void VideoTest::rejectsChangingHdrTransfer() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString sdr = directory.filePath("sdr.h264");
+    const QString hdr = directory.filePath("hdr.h264");
+    const QString input = directory.filePath("input.mp4");
+    run("ffmpeg", {"-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
+                   "color=size=64x64:rate=1:duration=2", "-c:v", "libx264",
+                   "-x264-params", "keyint=1:transfer=bt709", "-f", "h264", "-y", sdr});
+    for (const QString &transfer : {QStringLiteral("smpte2084"), QStringLiteral("arib-std-b67")}) {
+        run("ffmpeg", {"-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
+                       "color=size=64x64:rate=1:duration=2", "-c:v", "libx264",
+                       "-x264-params", "keyint=1:transfer=" + transfer, "-f", "h264", "-y", hdr});
+        run("ffmpeg", {"-hide_banner", "-loglevel", "error", "-r", "1",
+                       "-i", "concat:" + sdr + "|" + hdr, "-c", "copy", "-y", input});
+        const QJsonObject metadata = probe(input, {"-select_streams", "v:0", "-show_entries",
+                                                   "stream=color_transfer:frame=color_transfer"});
+        QCOMPARE(metadata.value("streams").toArray().at(0).toObject()
+                     .value("color_transfer").toString(), QStringLiteral("bt709"));
+        const QJsonArray frames = metadata.value("frames").toArray();
+        QCOMPARE(frames.size(), 4);
+        QCOMPARE(frames.at(2).toObject().value("color_transfer").toString(), transfer);
+        int processed = 0;
+        std::atomic_bool cancelled{false};
+        try {
+            processVideo(input, directory.filePath("output.mp4"),
+                         [&processed](const cv::Mat &frame, cv::Mat &result) {
+                             ++processed;
+                             result = frame.clone();
+                             return true;
+                         }, cancelled, [](double, const QString &) {}, [](const QImage &) {});
+            QFAIL("Midstream HDR was accepted");
+        } catch (const std::runtime_error &error) {
+            QVERIFY2(QString::fromUtf8(error.what()).contains(QStringLiteral("HDR")), error.what());
+        }
+        QCOMPARE(processed, 2);
+    }
+}
 
 void VideoTest::preservesVariableTimestampsAndAudio() {
     QTemporaryDir directory;
@@ -233,9 +302,21 @@ void VideoTest::reportsCancellationAndNoFaces() {
     const auto preview = [](const QImage &) {};
     QVERIFY_EXCEPTION_THROWN(processVideo(input, directory.filePath("no-face.mp4"), noFace,
                                          cancelled, progress, preview), std::runtime_error);
-    cancelled = true;
-    QVERIFY_EXCEPTION_THROWN(processVideo(input, directory.filePath("cancelled.mp4"), noFace,
-                                         cancelled, progress, preview), std::runtime_error);
+    cancelled = false;
+    int calls = 0;
+    try {
+        processVideo(input, directory.filePath("cancelled.mp4"),
+                     [&](const cv::Mat &frame, cv::Mat &result) {
+                         ++calls;
+                         result = frame.clone();
+                         cancelled = true;
+                         return true;
+                     }, cancelled, progress, preview);
+        QFAIL("Cancellation was ignored");
+    } catch (const std::runtime_error &error) {
+        QVERIFY2(QString::fromUtf8(error.what()).contains(QStringLiteral("取消")), error.what());
+    }
+    QCOMPARE(calls, 1);
 }
 
 QTEST_GUILESS_MAIN(VideoTest)

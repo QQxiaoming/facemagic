@@ -1,5 +1,7 @@
 #include "controller.h"
+#include "image_processing.h"
 
+#include <QColorSpace>
 #include <QDir>
 #include <QFile>
 #include <QProcess>
@@ -14,9 +16,35 @@ private slots:
     void validatesInputsAndModels();
     void restartsImmediatelyAfterCompletion();
     void savesResultsAsynchronously();
+    void convertsTaggedImagesToSrgb();
     void rejectsPhotosWithoutFaces();
     void processesRealImageAndVideo();
 };
+
+void ControllerTest::convertsTaggedImagesToSrgb() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QImage input(4, 4, QImage::Format_RGB32);
+    input.fill(QColor(160, 100, 40));
+    input.setColorSpace(QColorSpace::DisplayP3);
+    const QImage expected = input.convertedToColorSpace(QColorSpace::SRgb);
+    QVERIFY(input.pixelColor(0, 0) != expected.pixelColor(0, 0));
+    const QString path = directory.filePath("p3.png");
+    QVERIFY(input.save(path));
+    const QImage output = ImageProcessing::makeImage(ImageProcessing::readImage(path));
+    QCOMPARE(output.colorSpace(), QColorSpace(QColorSpace::SRgb));
+    QCOMPARE(output.pixelColor(0, 0), expected.pixelColor(0, 0));
+    const QString saved = directory.filePath("output.png");
+    QVERIFY(output.save(saved));
+    QCOMPARE(QImage(saved).colorSpace(), QColorSpace(QColorSpace::SRgb));
+
+    input.setColorSpace(QColorSpace());
+    const QString untagged = directory.filePath("untagged.png");
+    QVERIFY(input.save(untagged));
+    const QImage plain = ImageProcessing::makeImage(ImageProcessing::readImage(untagged));
+    QCOMPARE(plain.pixelColor(0, 0), input.pixelColor(0, 0));
+    QCOMPARE(plain.colorSpace(), QColorSpace(QColorSpace::SRgb));
+}
 
 void ControllerTest::validatesInputsAndModels() {
     QTemporaryDir directory;

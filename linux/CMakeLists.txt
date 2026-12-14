@@ -20,6 +20,7 @@ add_executable(facemagic
     main.cpp
     controller.cpp
     controller.h
+    image_processing.h
     video_processor.cpp
     video_processor.h
     resources.qrc)
@@ -40,7 +41,7 @@ if(BUILD_TESTING)
         facemagic_engine Qt6::Core Qt6::Gui Qt6::Test PkgConfig::FFMPEG)
     add_test(NAME linux_video_test COMMAND linux_video_test)
 
-    add_executable(linux_controller_test tests/controller_test.cpp controller.cpp controller.h
+    add_executable(linux_controller_test tests/controller_test.cpp controller.cpp controller.h image_processing.h
         video_processor.cpp video_processor.h)
     target_include_directories(linux_controller_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(linux_controller_test PRIVATE facemagic_engine

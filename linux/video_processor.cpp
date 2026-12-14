@@ -176,7 +176,13 @@ void processVideo(const QString &inputPath, const QString &outputPath,
     check(avformat_find_stream_info(media.input, nullptr), "读取视频信息");
     const int videoIndex = av_find_best_stream(media.input, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
     check(videoIndex, "查找视频轨道");
-    const int audioIndex = av_find_best_stream(media.input, AVMEDIA_TYPE_AUDIO, -1, videoIndex, nullptr, 0);
+    int audioIndex = -1;
+    for (unsigned int index = 0; index < media.input->nb_streams; ++index) {
+        if (media.input->streams[index]->codecpar->codec_type == AVMEDIA_TYPE_AUDIO) {
+            audioIndex = static_cast<int>(index);
+            break;
+        }
+    }
     AVStream *inputVideo = media.input->streams[videoIndex];
     const int turns = rotation(inputVideo);
 
@@ -307,6 +313,12 @@ void processVideo(const QString &inputPath, const QString &outputPath,
     };
     auto processFrame = [&] {
         checkCancelled(cancelled);
+        const AVColorTransferCharacteristic transfer =
+            media.decoded->color_trc == AVCOL_TRC_UNSPECIFIED
+                ? media.decoder->color_trc : media.decoded->color_trc;
+        if (transfer == AVCOL_TRC_SMPTE2084 || transfer == AVCOL_TRC_ARIB_STD_B67) {
+            throw std::runtime_error("暂不支持 HDR 视频，请先转换为 SDR。");
+        }
         if (media.decoded->width != media.encoder->width || media.decoded->height != media.encoder->height) {
             throw std::runtime_error("暂不支持中途改变分辨率的视频。");
         }

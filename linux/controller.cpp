@@ -1,8 +1,10 @@
 #include "controller.h"
+#include "image_processing.h"
 #include "video_processor.h"
 #include "qfacefusion_api.h"
 
 #include <QDir>
+#include <QColorSpace>
 #include <QFile>
 #include <QFileInfo>
 #include <QImageReader>
@@ -22,7 +24,9 @@ const QStringList modelNames = {
     QStringLiteral("arcface_w600k_r50.onnx"), QStringLiteral("inswapper_128_fp16.onnx"),
     QStringLiteral("gfpgan_1.4.onnx")
 };
+}
 
+namespace ImageProcessing {
 cv::Mat readImage(const QString &path) {
     QImageReader reader(path);
     reader.setAutoTransform(true);
@@ -30,6 +34,12 @@ cv::Mat readImage(const QString &path) {
     if (image.isNull()) {
         throw std::runtime_error(QStringLiteral("无法读取图片 %1：%2")
                                      .arg(path, reader.errorString()).toStdString());
+    }
+    if (image.colorSpace().isValid()) {
+        image.convertToColorSpace(QColorSpace::SRgb);
+        if (image.isNull()) {
+            throw std::runtime_error(QStringLiteral("无法转换图片色彩空间：%1").arg(path).toStdString());
+        }
     }
     image = image.convertToFormat(QImage::Format_RGB888);
     cv::Mat rgb(image.height(), image.width(), CV_8UC3, image.bits(), image.bytesPerLine());
@@ -41,9 +51,13 @@ cv::Mat readImage(const QString &path) {
 QImage makeImage(const cv::Mat &bgr) {
     cv::Mat rgb;
     cv::cvtColor(bgr, rgb, cv::COLOR_BGR2RGB);
-    return QImage(rgb.data, rgb.cols, rgb.rows, rgb.step, QImage::Format_RGB888).copy();
+    QImage image = QImage(rgb.data, rgb.cols, rgb.rows, rgb.step, QImage::Format_RGB888).copy();
+    image.setColorSpace(QColorSpace::SRgb);
+    return image;
+}
 }
 
+namespace {
 struct ProcessingResult {
     QImage image;
     QString error;
@@ -179,7 +193,7 @@ void Controller::start() {
     auto result = std::make_shared<ProcessingResult>();
     worker_ = QThread::create([this, sourcePath, targetPath, models, video, outputPath, result] {
         try {
-            const cv::Mat source = readImage(sourcePath);
+            const cv::Mat source = ImageProcessing::readImage(sourcePath);
             FaceFusion engine(QFile::encodeName(models).toStdString());
             if (video) {
                 if (engine.setSource(source) != 0) {
@@ -206,7 +220,7 @@ void Controller::start() {
                         }, Qt::QueuedConnection);
                     });
             } else {
-                const cv::Mat target = readImage(targetPath);
+                const cv::Mat target = ImageProcessing::readImage(targetPath);
                 cv::Mat output;
                 const int code = engine.runSwap(source, target, output, 0, 0, 0, 0,
                     [this](uint64_t value) {
@@ -218,7 +232,7 @@ void Controller::start() {
                 if (code != 0 || output.empty()) {
                     throw std::runtime_error("未能完成人脸融合，请检查两张照片中是否有人脸。");
                 }
-                result->image = makeImage(output);
+                result->image = ImageProcessing::makeImage(output);
             }
         } catch (const std::exception &exception) {
             result->error = QString::fromUtf8(exception.what());
