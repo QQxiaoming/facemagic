@@ -8,6 +8,38 @@ iPad 宽屏输入页采用窄控制台侧栏，纵向铺满工作区；右侧上
 
 ![FaceMagic iPad 宽屏输入页布局示意](docs/ipad-layout.svg)
 
+## Windows 桌面版
+
+`windows/FaceMagic` 是独立的 WinUI 3 原生应用，支持 Windows 10 2004 及以上版本的 x64 系统，不依赖 Qt。界面可选择源照片、目标照片或视频，预览和保存结果；媒体与模型均在本地处理。Windows 版当前使用 CPU 推理，不支持模板浏览或加速设备选择。模型目录默认为 `%LOCALAPPDATA%\FaceMagic\Models`，也可在界面中选择其他目录；需放入下方“模型”一节列出的五个文件。
+
+图片由 Windows Imaging Component 解码，按 EXIF 方向显示并将嵌入的色彩配置转换为 sRGB，输出为 PNG；可用输入格式取决于系统安装的编解码器。视频逐帧融合并复制第一条音轨到 MP4；没有检测到人脸的帧保留原画面。如果没有可用的 H.264 编码器，处理器使用 MPEG-4 编码，预览兼容性取决于系统。HDR、镜像变换、非直角旋转和某些音轨编码暂不支持，应用会报告错误。视频进度基于时间戳估算；停止会终止处理进程并删除不完整结果。异常退出后如有残留，可删除 `%TEMP%\FaceMagic` 中不再使用的临时目录。请确保具有足够磁盘空间。
+
+### Windows 开发构建
+
+需要 Visual Studio 2022 C++ 工具、Windows SDK、CMake、Ninja、.NET 8 SDK、OpenCV、FFmpeg 和 ONNX Runtime C++ 库。WinUI 负责界面；原生处理进程使用 Windows Imaging Component 和 FFmpeg。CI 使用 vcpkg 2024.09.23 和 ONNX Runtime 1.21.0；建议本地使用相同版本。准备 ONNX Runtime 目录，使 `include` 包含头文件、`lib` 包含 `onnxruntime.lib` 和 DLL。以下命令在仓库根目录的 x64 开发者 PowerShell 中执行，将路径替换为本机安装位置：
+
+```powershell
+$vcpkg = "C:\path\to\vcpkg"
+$onnx = "C:\path\to\onnxruntime"
+& "$vcpkg\vcpkg.exe" install opencv4:x64-windows 'ffmpeg[avcodec,avformat,swscale]:x64-windows'
+cmake -S windows/native -B build-windows-native -G Ninja `
+  -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON `
+  "-DCMAKE_TOOLCHAIN_FILE=$vcpkg\scripts\buildsystems\vcpkg.cmake" `
+  "-DONNXRUNTIME_ROOT=$onnx"
+cmake --build build-windows-native
+$env:PATH = "$onnx\lib;$vcpkg\installed\x64-windows\bin;$env:PATH"
+ctest --test-dir build-windows-native --output-on-failure
+dotnet publish windows/FaceMagic/FaceMagic.csproj -c Release -r win-x64 `
+  -p:Platform=x64 -o build-windows-app
+Copy-Item build-windows-native/FaceMagicBackend.exe build-windows-app/
+Copy-Item "$onnx\lib\*.dll" build-windows-app/
+Copy-Item "$vcpkg\installed\x64-windows\bin\*.dll" build-windows-app/
+```
+
+运行 `build-windows-app\FaceMagic.exe`。视频测试还需将包含 `ffmpeg` 和 `ffprobe` 的目录加入 `PATH`。上述步骤用于开发验证，不是经过签名的安装包；分发时需另行处理 FFmpeg、OpenCV、ONNX Runtime 及其依赖的许可证和运行时要求。Windows 工作流构建 WinUI 与原生后端并运行无模型测试，不验证真实模型效果，也不生成分发包。
+
+## iPhone 和 iPad
+
 图片融合时显示基于处理阶段的估算进度，并非准确的耗时百分比。视频进度同时显示已完成融合处理的帧数和总帧数；总帧数在视频画面解码完成前显示为未知，编码期间保留融合完成的帧数。未检测到人脸的画面也计入已处理帧数。
 
 目标视频的循环预览仅在应用处于前台、输入页面可见且未进行融合处理时播放；开始处理或离开输入页面会释放预览播放器。提前停止也适用于等待音轨写入和最终封装阶段；应用会先取消媒体任务，等待相关线程和完成回调退出后再清理临时文件。

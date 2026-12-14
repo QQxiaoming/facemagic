@@ -4,3 +4,6 @@
 .DS_Store
 /Models
 /Templates
+/windows/FaceMagic/bin/
+/windows/FaceMagic/obj/
+/windows/native/build/

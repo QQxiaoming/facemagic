@@ -1,0 +1,86 @@
+name: Windows
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and test Windows desktop
+    runs-on: windows-2022
+    timeout-minutes: 120
+    env:
+      ONNX_VERSION: 1.21.0
+      ONNX_SHA256: 359b4782cfa2e288e6c4bbb9da1c231b085fb8e0d149faf8c3c843f54576559b
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Configure MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Checkout vcpkg
+        uses: actions/checkout@v6
+        with:
+          repository: microsoft/vcpkg
+          ref: 2024.09.23
+          path: ci-deps/vcpkg
+
+      - name: Install native dependencies
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $vcpkg = "$env:GITHUB_WORKSPACE/ci-deps/vcpkg"
+          & "$vcpkg/bootstrap-vcpkg.bat" -disableMetrics
+          & "$vcpkg/vcpkg.exe" install opencv4:x64-windows 'ffmpeg[avcodec,avformat,swscale]:x64-windows'
+          $installed = & "$vcpkg/vcpkg.exe" list
+          if ($installed -match '(?im)^qt') { throw "Windows dependencies must not include Qt" }
+          choco install ffmpeg --no-progress -y
+          "VCPKG_ROOT=$vcpkg" >> $env:GITHUB_ENV
+          "$vcpkg/installed/x64-windows/bin" >> $env:GITHUB_PATH
+
+      - name: Download ONNX Runtime
+        shell: pwsh
+        run: |
+          $archive = "$env:RUNNER_TEMP/onnx.zip"
+          Invoke-WebRequest "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/$env:ONNX_VERSION/microsoft.ml.onnxruntime.$env:ONNX_VERSION.nupkg" -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $env:ONNX_SHA256) {
+            throw "ONNX Runtime archive checksum mismatch"
+          }
+          Expand-Archive $archive "$env:RUNNER_TEMP/onnx-package"
+          $root = "$env:RUNNER_TEMP/onnx"
+          New-Item -ItemType Directory -Force "$root/lib" | Out-Null
+          Copy-Item -Recurse "$env:RUNNER_TEMP/onnx-package/build/native/include" "$root/include"
+          Copy-Item "$env:RUNNER_TEMP/onnx-package/runtimes/win-x64/native/*.lib" "$root/lib"
+          Copy-Item "$env:RUNNER_TEMP/onnx-package/runtimes/win-x64/native/*.dll" "$root/lib"
+          "ONNXRUNTIME_ROOT=$root" >> $env:GITHUB_ENV
+          "$root/lib" >> $env:GITHUB_PATH
+
+      - name: Build and test native backend
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cmake -S windows/native -B build-windows-native -G Ninja `
+            -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON `
+            "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" `
+            "-DONNXRUNTIME_ROOT=$env:ONNXRUNTIME_ROOT"
+          cmake --build build-windows-native --parallel 2
+          ctest --test-dir build-windows-native --output-on-failure
+
+      - name: Build WinUI application
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          dotnet publish windows/FaceMagic/FaceMagic.csproj -c Release -r win-x64 `
+            -p:Platform=x64 -o "$env:RUNNER_TEMP/facemagic-ui"
