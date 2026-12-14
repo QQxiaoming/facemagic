@@ -9,6 +9,8 @@ extern "C" {
 #include <libavutil/display.h>
 #include <libavutil/error.h>
 #include <libavutil/imgutils.h>
+#include <libavutil/opt.h>
+#include <libavutil/pixdesc.h>
 #include <libswscale/swscale.h>
 }
 
@@ -95,13 +97,78 @@ QImage previewImage(const cv::Mat &image) {
     cv::cvtColor(image, rgb, cv::COLOR_BGR2RGB);
     return QImage(rgb.data, rgb.cols, rgb.rows, rgb.step, QImage::Format_RGB888).copy();
 }
+
+AVColorSpace colorSpace(AVColorSpace value) {
+    switch (value) {
+    case AVCOL_SPC_BT709:
+    case AVCOL_SPC_FCC:
+    case AVCOL_SPC_BT470BG:
+    case AVCOL_SPC_SMPTE170M:
+    case AVCOL_SPC_SMPTE240M:
+    case AVCOL_SPC_BT2020_NCL:
+        return value;
+    case AVCOL_SPC_UNSPECIFIED:
+    case AVCOL_SPC_RGB:
+        return AVCOL_SPC_SMPTE170M;
+    default:
+        throw std::runtime_error("暂不支持此视频色彩矩阵。");
+    }
+}
+
+int swsColorSpace(AVColorSpace value) {
+    switch (colorSpace(value)) {
+    case AVCOL_SPC_BT709: return SWS_CS_ITU709;
+    case AVCOL_SPC_FCC: return SWS_CS_FCC;
+    case AVCOL_SPC_SMPTE240M: return SWS_CS_SMPTE240M;
+    case AVCOL_SPC_BT2020_NCL: return SWS_CS_BT2020;
+    default: return SWS_CS_ITU601;
+    }
+}
+
+bool fullRange(const AVFrame *frame, const AVCodecContext *decoder) {
+    const auto format = static_cast<AVPixelFormat>(frame->format);
+    const AVPixFmtDescriptor *descriptor = av_pix_fmt_desc_get(format);
+    if ((descriptor && (descriptor->flags & AV_PIX_FMT_FLAG_RGB)) ||
+        format == AV_PIX_FMT_YUVJ420P || format == AV_PIX_FMT_YUVJ422P ||
+        format == AV_PIX_FMT_YUVJ444P || format == AV_PIX_FMT_YUVJ440P ||
+        format == AV_PIX_FMT_YUVJ411P) return true;
+    const AVColorRange range = frame->color_range == AVCOL_RANGE_UNSPECIFIED
+                                   ? decoder->color_range : frame->color_range;
+    return range == AVCOL_RANGE_JPEG;
+}
+
+SwsContext *makeScaler(int width, int height, AVPixelFormat source, AVPixelFormat destination,
+                       int sourceRange, int destinationRange, AVColorSpace space) {
+    SwsContext *scaler = sws_alloc_context();
+    if (!scaler) throw std::runtime_error("无法创建视频颜色转换器。");
+    try {
+        check(av_opt_set_int(scaler, "srcw", width, 0), "设置转换宽度");
+        check(av_opt_set_int(scaler, "srch", height, 0), "设置转换高度");
+        check(av_opt_set_int(scaler, "dstw", width, 0), "设置转换宽度");
+        check(av_opt_set_int(scaler, "dsth", height, 0), "设置转换高度");
+        check(av_opt_set_int(scaler, "src_format", source, 0), "设置输入像素格式");
+        check(av_opt_set_int(scaler, "dst_format", destination, 0), "设置输出像素格式");
+        check(av_opt_set_int(scaler, "src_range", sourceRange, 0), "设置输入色彩范围");
+        check(av_opt_set_int(scaler, "dst_range", destinationRange, 0), "设置输出色彩范围");
+        check(av_opt_set_int(scaler, "sws_flags", SWS_BICUBIC, 0), "设置视频转换选项");
+        check(sws_init_context(scaler, nullptr, nullptr), "初始化视频颜色转换器");
+        const int *coefficients = sws_getCoefficients(swsColorSpace(space));
+        check(sws_setColorspaceDetails(scaler, coefficients, sourceRange, coefficients, destinationRange,
+                                       0, 1 << 16, 1 << 16), "设置视频色彩空间");
+    } catch (...) {
+        sws_freeContext(scaler);
+        throw;
+    }
+    return scaler;
+}
 }
 
 void processVideo(const QString &inputPath, const QString &outputPath,
                   const std::function<bool(const cv::Mat &, cv::Mat &)> &swapFrame,
                   const std::atomic_bool &cancelled,
                   const std::function<void(double, const QString &)> &progress,
-                  const std::function<void(const QImage &)> &preview) {
+                  const std::function<void(const QImage &)> &preview,
+                  const char *encoderName) {
     MediaResources media;
     const QByteArray inputName = QFile::encodeName(inputPath);
     const QByteArray outputName = QFile::encodeName(outputPath);
@@ -131,8 +198,8 @@ void processVideo(const QString &inputPath, const QString &outputPath,
     check(avformat_alloc_output_context2(&media.output, nullptr, "mp4", outputName.constData()),
           "创建 MP4 输出");
     if (!media.output) throw std::runtime_error("无法创建 MP4 输出。");
-    const AVCodec *encoder = avcodec_find_encoder_by_name("libx264");
-    if (!encoder) encoder = avcodec_find_encoder(AV_CODEC_ID_MPEG4);
+    const AVCodec *encoder = avcodec_find_encoder_by_name(encoderName ? encoderName : "libx264");
+    if (!encoder && !encoderName) encoder = avcodec_find_encoder(AV_CODEC_ID_MPEG4);
     if (!encoder) throw std::runtime_error("没有可用的 H.264 或 MPEG-4 编码器。");
     media.encoder = avcodec_alloc_context3(encoder);
     if (!media.encoder) throw std::runtime_error("无法创建视频编码器。");
@@ -145,11 +212,17 @@ void processVideo(const QString &inputPath, const QString &outputPath,
         media.encoder->framerate.num <= 0 || media.encoder->framerate.den <= 0) {
         throw std::runtime_error("无法读取视频的时间基准或帧率。");
     }
+    if (encoder->id == AV_CODEC_ID_MPEG4) {
+        av_reduce(&media.encoder->time_base.num, &media.encoder->time_base.den,
+                  inputVideo->time_base.num, inputVideo->time_base.den, 65535);
+    }
     media.encoder->bit_rate = std::max<int64_t>(media.decoder->bit_rate, 4000000);
     media.encoder->sample_aspect_ratio = media.decoder->sample_aspect_ratio;
     media.encoder->color_primaries = media.decoder->color_primaries;
     media.encoder->color_trc = media.decoder->color_trc;
-    media.encoder->colorspace = media.decoder->colorspace;
+    media.encoder->colorspace = colorSpace(media.decoder->colorspace);
+    media.encoder->color_range = media.decoder->color_range == AVCOL_RANGE_JPEG
+                                     ? AVCOL_RANGE_JPEG : AVCOL_RANGE_MPEG;
     if (media.output->oformat->flags & AVFMT_GLOBALHEADER) media.encoder->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
     AVDictionary *options = nullptr;
     if (encoder->id == AV_CODEC_ID_H264) av_dict_set(&options, "preset", "medium", 0);
@@ -198,15 +271,22 @@ void processVideo(const QString &inputPath, const QString &outputPath,
     media.encoded->format = media.encoder->pix_fmt;
     media.encoded->width = media.encoder->width;
     media.encoded->height = media.encoder->height;
+    media.encoded->colorspace = media.encoder->colorspace;
+    media.encoded->color_range = media.encoder->color_range;
+    media.encoded->color_primaries = media.encoder->color_primaries;
+    media.encoded->color_trc = media.encoder->color_trc;
     check(av_frame_get_buffer(media.encoded, 32), "分配输出帧");
-    media.fromBgr = sws_getContext(media.encoder->width, media.encoder->height, AV_PIX_FMT_BGR24,
-                                   media.encoder->width, media.encoder->height, media.encoder->pix_fmt,
-                                   SWS_BICUBIC, nullptr, nullptr, nullptr);
-    if (!media.fromBgr) throw std::runtime_error("无法创建视频颜色转换器。");
+    media.fromBgr = makeScaler(media.encoder->width, media.encoder->height, AV_PIX_FMT_BGR24,
+                               media.encoder->pix_fmt, 1, media.encoder->color_range == AVCOL_RANGE_JPEG,
+                               media.encoder->colorspace);
 
     int64_t processed = 0;
     int64_t swapped = 0;
     int64_t previousPts = AV_NOPTS_VALUE;
+    int64_t previousEncoderPts = AV_NOPTS_VALUE;
+    AVPixelFormat previousFormat = AV_PIX_FMT_NONE;
+    AVColorSpace previousSpace = AVCOL_SPC_UNSPECIFIED;
+    int previousRange = -1;
     std::unordered_map<int64_t, int64_t> frameDurations;
     auto lastPreview = std::chrono::steady_clock::time_point{};
     auto writeEncoded = [&] {
@@ -238,11 +318,24 @@ void processVideo(const QString &inputPath, const QString &outputPath,
             throw std::runtime_error("视频帧时间戳不是严格递增，无法保持音画同步。");
         }
         previousPts = pts;
-        media.toBgr = sws_getCachedContext(media.toBgr, media.decoded->width, media.decoded->height,
-                                            static_cast<AVPixelFormat>(media.decoded->format),
-                                            media.encoder->width, media.encoder->height, AV_PIX_FMT_BGR24,
-                                            SWS_BICUBIC, nullptr, nullptr, nullptr);
-        if (!media.toBgr) throw std::runtime_error("无法创建视频解码颜色转换器。");
+        const int64_t encoderPts = av_rescale_q(pts, inputVideo->time_base, media.encoder->time_base);
+        if (previousEncoderPts != AV_NOPTS_VALUE && encoderPts <= previousEncoderPts) {
+            throw std::runtime_error("视频帧时间戳超出编码器的时间精度。");
+        }
+        previousEncoderPts = encoderPts;
+        const AVColorSpace inputSpace = media.decoded->colorspace == AVCOL_SPC_UNSPECIFIED
+                                            ? media.decoder->colorspace : media.decoded->colorspace;
+        const auto format = static_cast<AVPixelFormat>(media.decoded->format);
+        const int range = fullRange(media.decoded, media.decoder);
+        if (!media.toBgr || format != previousFormat || inputSpace != previousSpace || range != previousRange) {
+            sws_freeContext(media.toBgr);
+            media.toBgr = nullptr;
+            media.toBgr = makeScaler(media.decoded->width, media.decoded->height, format, AV_PIX_FMT_BGR24,
+                                     range, 1, inputSpace);
+            previousFormat = format;
+            previousSpace = inputSpace;
+            previousRange = range;
+        }
         cv::Mat bgr(media.encoder->height, media.encoder->width, CV_8UC3);
         uint8_t *planes[] = {bgr.data};
         int strides[] = {static_cast<int>(bgr.step)};
@@ -269,12 +362,14 @@ void processVideo(const QString &inputPath, const QString &outputPath,
                       media.encoded->data, media.encoded->linesize) != media.encoder->height) {
             throw std::runtime_error("无法转换输出视频帧。");
         }
-        media.encoded->pts = pts;
+        media.encoded->pts = encoderPts;
         const int64_t fallbackDuration = av_rescale_q(1, av_inv_q(media.encoder->framerate),
                                                      media.encoder->time_base);
         media.encoded->duration = media.decoded->duration > 0
-                                      ? media.decoded->duration : std::max<int64_t>(1, fallbackDuration);
-        frameDurations.emplace(pts, media.encoded->duration);
+                                      ? std::max<int64_t>(1, av_rescale_q(media.decoded->duration,
+                                          inputVideo->time_base, media.encoder->time_base))
+                                      : std::max<int64_t>(1, fallbackDuration);
+        frameDurations.emplace(encoderPts, media.encoded->duration);
         check(avcodec_send_frame(media.encoder, media.encoded), "提交视频帧");
         writeEncoded();
         ++processed;

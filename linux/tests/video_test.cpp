@@ -37,6 +37,9 @@ class VideoTest : public QObject {
     Q_OBJECT
 private slots:
     void preservesVariableTimestampsAndAudio();
+    void preservesMpeg4FallbackTimestamps();
+    void preservesColor_data();
+    void preservesColor();
     void preservesRotation();
     void reportsCancellationAndNoFaces();
 };
@@ -85,6 +88,92 @@ void VideoTest::preservesVariableTimestampsAndAudio() {
         const double after = outputAudio[0].toObject().value(field).toString().toDouble();
         QVERIFY2(std::abs(before - after) < 0.03, qPrintable(field + " changed"));
     }
+}
+
+void VideoTest::preservesMpeg4FallbackTimestamps() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString input = directory.filePath("input.mp4");
+    const QString output = directory.filePath("output.mp4");
+    run("ffmpeg", {"-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
+                   "testsrc=size=64x64:rate=5:duration=1", "-vf", "select=not(eq(n\\,2))",
+                   "-fps_mode", "vfr", "-c:v", "mpeg4", "-video_track_timescale", "90000",
+                   "-y", input});
+    std::atomic_bool cancelled{false};
+    processVideo(input, output, [](const cv::Mat &frame, cv::Mat &result) {
+        result = frame.clone();
+        return true;
+    }, cancelled, [](double, const QString &) {}, [](const QImage &) {}, "mpeg4");
+    const QStringList args = {"-select_streams", "v:0", "-show_entries",
+                              "packet=pts_time,duration_time"};
+    const QJsonArray before = probe(input, args).value("packets").toArray();
+    const QJsonArray after = probe(output, args).value("packets").toArray();
+    QCOMPARE(before.size(), 4);
+    QCOMPARE(after.size(), before.size());
+    for (qsizetype i = 0; i < before.size(); ++i) {
+        for (const QString &field : {QStringLiteral("pts_time"), QStringLiteral("duration_time")}) {
+            const QJsonValue a = before[i].toObject().value(field);
+            const QJsonValue b = after[i].toObject().value(field);
+            QVERIFY(!a.isUndefined());
+            QVERIFY(!b.isUndefined());
+            QVERIFY2(std::abs(a.toString().toDouble() - b.toString().toDouble()) < 0.001,
+                     qPrintable(field + " changed"));
+        }
+    }
+}
+
+void VideoTest::preservesColor_data() {
+    QTest::addColumn<QString>("range");
+    QTest::newRow("bt709-limited") << QStringLiteral("tv");
+    QTest::newRow("bt709-full") << QStringLiteral("pc");
+}
+
+void VideoTest::preservesColor() {
+    QFETCH(QString, range);
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString imagePath = directory.filePath("input.png");
+    const QString input = directory.filePath("input.mp4");
+    const QString output = directory.filePath("output.mp4");
+    const QString decoded = directory.filePath("decoded.png");
+    const QColor expected(245, 35, 185);
+    QImage image(64, 64, QImage::Format_RGB32);
+    image.fill(expected);
+    QVERIFY(image.save(imagePath));
+    run("ffmpeg", {"-hide_banner", "-loglevel", "error", "-loop", "1", "-framerate", "1",
+                   "-i", imagePath, "-frames:v", "1", "-vf",
+                   "scale=in_range=full:out_range=" + range + ":out_color_matrix=bt709",
+                   "-c:v", "libx264", "-pix_fmt", "yuv420p", "-color_range", range,
+                   "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+                   "-y", input});
+    bool inputMatches = false;
+    bool previewMatches = false;
+    const auto matches = [&expected](const QColor &color) {
+        return std::abs(color.red() - expected.red()) < 8 &&
+               std::abs(color.green() - expected.green()) < 8 &&
+               std::abs(color.blue() - expected.blue()) < 8;
+    };
+    std::atomic_bool cancelled{false};
+    processVideo(input, output, [&](const cv::Mat &frame, cv::Mat &result) {
+        const cv::Vec3b pixel = frame.at<cv::Vec3b>(32, 32);
+        inputMatches = matches(QColor(pixel[2], pixel[1], pixel[0]));
+        result = frame.clone();
+        return true;
+    }, cancelled, [](double, const QString &) {}, [&](const QImage &preview) {
+        previewMatches = matches(preview.pixelColor(32, 32));
+    });
+    QVERIFY(inputMatches);
+    QVERIFY(previewMatches);
+    const QJsonObject stream = probe(output, {"-select_streams", "v:0", "-show_entries",
+                                              "stream=color_space,color_range"})
+                                   .value("streams").toArray().at(0).toObject();
+    QCOMPARE(stream.value("color_space").toString(), QStringLiteral("bt709"));
+    QCOMPARE(stream.value("color_range").toString(), range);
+    run("ffmpeg", {"-hide_banner", "-loglevel", "error", "-i", output, "-frames:v", "1", "-y", decoded});
+    const QImage outputImage(decoded);
+    QVERIFY(!outputImage.isNull());
+    QVERIFY2(matches(outputImage.pixelColor(32, 32)),
+             qPrintable(outputImage.pixelColor(32, 32).name()));
 }
 
 void VideoTest::preservesRotation() {

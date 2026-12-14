@@ -260,10 +260,12 @@ void Controller::start() {
 void Controller::cancel() {
     if (!busy_) return;
     cancelled_ = true;
-    setStatus(QStringLiteral("正在停止，当前帧处理完成后退出…"));
+    setStatus(saving_ ? QStringLiteral("正在取消保存…")
+                      : QStringLiteral("正在停止，当前帧处理完成后退出…"));
 }
 
 bool Controller::saveResult(const QUrl &url) {
+    if (busy_) return false;
     if (!hasResult_ || !url.isLocalFile()) {
         setStatus(QStringLiteral("没有可保存的结果，或目标不是本地文件。"));
         return false;
@@ -276,39 +278,60 @@ bool Controller::saveResult(const QUrl &url) {
         setStatus(QStringLiteral("不能覆盖输入文件，请选择其他文件名。"));
         return false;
     }
-    QSaveFile destination(path);
-    if (!destination.open(QIODevice::WriteOnly)) {
-        setStatus(QStringLiteral("无法保存结果：%1").arg(destination.errorString()));
-        return false;
-    }
-    if (resultVideo_) {
-        QFile input(resultUrl_.toLocalFile());
-        if (!input.open(QIODevice::ReadOnly)) {
-            setStatus(QStringLiteral("无法读取结果视频：%1").arg(input.errorString()));
-            return false;
+    const bool video = resultVideo_;
+    const QString videoPath = resultUrl_.toLocalFile();
+    const QImage image = resultImage_;
+    auto error = std::make_shared<QString>();
+    cancelled_ = false;
+    saving_ = true;
+    busy_ = true;
+    worker_ = QThread::create([this, path, video, videoPath, image, error] {
+        QSaveFile destination(path);
+        if (!destination.open(QIODevice::WriteOnly)) {
+            *error = QStringLiteral("无法保存结果：%1").arg(destination.errorString());
+            return;
         }
-        QByteArray buffer(1024 * 1024, Qt::Uninitialized);
-        for (;;) {
-            const qint64 count = input.read(buffer.data(), buffer.size());
-            if (count < 0) {
-                setStatus(QStringLiteral("无法读取结果视频：%1").arg(input.errorString()));
-                return false;
+        if (video) {
+            QFile input(videoPath);
+            if (!input.open(QIODevice::ReadOnly)) {
+                *error = QStringLiteral("无法读取结果视频：%1").arg(input.errorString());
+                return;
             }
-            if (count == 0) break;
-            if (destination.write(buffer.constData(), count) != count) {
-                setStatus(QStringLiteral("无法保存视频：%1").arg(destination.errorString()));
-                return false;
+            QByteArray buffer(1024 * 1024, Qt::Uninitialized);
+            while (!cancelled_) {
+                const qint64 count = input.read(buffer.data(), buffer.size());
+                if (count < 0) {
+                    *error = QStringLiteral("无法读取结果视频：%1").arg(input.errorString());
+                    return;
+                }
+                if (count == 0) break;
+                if (destination.write(buffer.constData(), count) != count) {
+                    *error = QStringLiteral("无法保存视频：%1").arg(destination.errorString());
+                    return;
+                }
             }
+        } else if (!image.save(&destination, "PNG")) {
+            *error = QStringLiteral("无法保存图片：%1").arg(path);
+            return;
         }
-    } else if (!resultImage_.save(&destination, "PNG")) {
-        setStatus(QStringLiteral("无法保存图片：%1").arg(path));
-        return false;
-    }
-    if (!destination.commit()) {
-        setStatus(QStringLiteral("无法完成保存：%1").arg(destination.errorString()));
-        return false;
-    }
-    setStatus(QStringLiteral("已保存：%1").arg(path));
+        if (cancelled_) {
+            *error = QStringLiteral("保存已取消。");
+        } else if (!destination.commit()) {
+            *error = QStringLiteral("无法完成保存：%1").arg(destination.errorString());
+        }
+    });
+    QThread *thread = worker_;
+    connect(thread, &QThread::finished, this, [this, thread, path, error] {
+        worker_ = nullptr;
+        thread->deleteLater();
+        saving_ = false;
+        setStatus(error->isEmpty() ? QStringLiteral("已保存：%1").arg(path) : *error);
+        busy_ = false;
+        emit busyChanged();
+    });
+    setStatus(QStringLiteral("正在保存结果…"));
+    emit busyChanged();
+    worker_->start();
     return true;
 }
 

@@ -13,6 +13,7 @@ class ControllerTest : public QObject {
 private slots:
     void validatesInputsAndModels();
     void restartsImmediatelyAfterCompletion();
+    void savesResultsAsynchronously();
     void rejectsPhotosWithoutFaces();
     void processesRealImageAndVideo();
 };
@@ -34,6 +35,65 @@ void ControllerTest::validatesInputsAndModels() {
     QVERIFY(controller.status().contains(QStringLiteral("yoloface_8n.onnx")));
     QVERIFY(!controller.busy());
     QVERIFY(!controller.hasResult());
+}
+
+void ControllerTest::savesResultsAsynchronously() {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    ResultProvider provider;
+    Controller controller(&provider);
+    controller.hasResult_ = true;
+    controller.resultImage_ = QImage(64, 64, QImage::Format_RGB32);
+    controller.resultImage_.fill(Qt::red);
+    const QString image = directory.filePath("image.png");
+    QVERIFY(controller.saveResult(QUrl::fromLocalFile(image)));
+    QVERIFY(controller.busy());
+    controller.selectSource(QUrl::fromLocalFile(directory.filePath("source.png")));
+    QVERIFY(controller.source().isEmpty());
+    QVERIFY(!controller.saveResult(QUrl::fromLocalFile(directory.filePath("other.png"))));
+    QTRY_VERIFY_WITH_TIMEOUT(!controller.busy(), 10000);
+    QVERIFY2(controller.status().startsWith(QStringLiteral("已保存")), qPrintable(controller.status()));
+    QCOMPARE(QImage(image), controller.resultImage_);
+
+    const QString sourceVideo = directory.filePath("source.mp4");
+    QFile source(sourceVideo);
+    QVERIFY(source.open(QIODevice::WriteOnly));
+    const QByteArray bytes(2 * 1024 * 1024, 'x');
+    QCOMPARE(source.write(bytes), bytes.size());
+    source.close();
+    controller.resultVideo_ = true;
+    controller.resultUrl_ = QUrl::fromLocalFile(sourceVideo);
+    const QString savedVideo = directory.filePath("saved.mp4");
+    QVERIFY(controller.saveResult(QUrl::fromLocalFile(savedVideo)));
+    QVERIFY(controller.busy());
+    controller.start();
+    QVERIFY(controller.hasResult());
+    QTRY_VERIFY_WITH_TIMEOUT(!controller.busy(), 10000);
+    QVERIFY2(controller.status().startsWith(QStringLiteral("已保存")), qPrintable(controller.status()));
+    QFile saved(savedVideo);
+    QVERIFY(saved.open(QIODevice::ReadOnly));
+    QCOMPARE(saved.readAll(), bytes);
+
+    QVERIFY(controller.saveResult(QUrl::fromLocalFile(directory.filePath("missing/result.mp4"))));
+    QTRY_VERIFY_WITH_TIMEOUT(!controller.busy(), 10000);
+    QVERIFY2(controller.status().contains(QStringLiteral("无法保存")), qPrintable(controller.status()));
+    QVERIFY(controller.hasResult());
+
+    const QString cancelledPath = directory.filePath("cancelled.mp4");
+    QFile existing(cancelledPath);
+    QVERIFY(existing.open(QIODevice::WriteOnly));
+    QCOMPARE(existing.write("original"), 8);
+    existing.close();
+    const auto connection = connect(&controller, &Controller::busyChanged, &controller, [&controller] {
+        if (controller.busy()) controller.cancel();
+    });
+    QVERIFY(controller.saveResult(QUrl::fromLocalFile(cancelledPath)));
+    QTRY_VERIFY_WITH_TIMEOUT(!controller.busy(), 10000);
+    disconnect(connection);
+    QVERIFY2(controller.status().contains(QStringLiteral("取消")), qPrintable(controller.status()));
+    QVERIFY(existing.open(QIODevice::ReadOnly));
+    QCOMPARE(existing.readAll(), QByteArray("original"));
+    QVERIFY(controller.hasResult());
 }
 
 void ControllerTest::restartsImmediatelyAfterCompletion() {
@@ -106,6 +166,12 @@ void ControllerTest::processesRealImageAndVideo() {
     QVERIFY(!controller.saveResult(QUrl::fromLocalFile(face)));
     const QString image = directory.filePath("result.png");
     QVERIFY2(controller.saveResult(QUrl::fromLocalFile(image)), qPrintable(controller.status()));
+    QVERIFY(controller.busy());
+    controller.selectTarget(QUrl::fromLocalFile(directory.filePath("other.png")), false);
+    QCOMPARE(controller.target(), QUrl::fromLocalFile(face));
+    QVERIFY(!controller.saveResult(QUrl::fromLocalFile(directory.filePath("other.png"))));
+    QTRY_VERIFY_WITH_TIMEOUT(!controller.busy(), 120000);
+    QVERIFY2(controller.status().startsWith(QStringLiteral("已保存")), qPrintable(controller.status()));
     QCOMPARE(QImage(image).size(), QImage(face).size());
     QVERIFY(QImage(image).convertToFormat(QImage::Format_RGB888) !=
             QImage(face).convertToFormat(QImage::Format_RGB888));
@@ -124,7 +190,16 @@ void ControllerTest::processesRealImageAndVideo() {
     QVERIFY(controller.resultVideo());
     const QString savedVideo = directory.filePath("result.mp4");
     QVERIFY2(controller.saveResult(QUrl::fromLocalFile(savedVideo)), qPrintable(controller.status()));
+    QVERIFY(controller.busy());
+    controller.start();
+    QVERIFY(controller.hasResult());
+    QTRY_VERIFY_WITH_TIMEOUT(!controller.busy(), 120000);
+    QVERIFY2(controller.status().startsWith(QStringLiteral("已保存")), qPrintable(controller.status()));
     QVERIFY(QFileInfo(savedVideo).size() > 0);
+    QVERIFY(controller.saveResult(QUrl::fromLocalFile(directory.filePath("missing/result.mp4"))));
+    QTRY_VERIFY_WITH_TIMEOUT(!controller.busy(), 120000);
+    QVERIFY2(controller.status().contains(QStringLiteral("无法保存")), qPrintable(controller.status()));
+    QVERIFY(controller.hasResult());
 }
 
 QTEST_GUILESS_MAIN(ControllerTest)

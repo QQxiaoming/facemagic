@@ -75,6 +75,7 @@ signals:
     void resultChanged();
 
 private:
+    friend class ControllerTest;
     QString validateModels() const;
     void setStatus(const QString &status);
     void clearResult();
@@ -92,6 +93,7 @@ private:
     QImage resultImage_;
     bool targetVideo_ = false;
     bool busy_ = false;
+    bool saving_ = false;
     bool hasResult_ = false;
     bool resultVideo_ = false;
     double progress_ = 0;
