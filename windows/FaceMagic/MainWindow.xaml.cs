@@ -34,6 +34,7 @@ public sealed partial class MainWindow : Window
     private bool targetIsVideo;
     private bool resultIsVideo;
     private bool cancellationRequested;
+    private bool saving;
     private bool closed;
     private Process? process;
 
@@ -180,7 +181,7 @@ public sealed partial class MainWindow : Window
     private void SetBusy(bool busy)
     {
         StartButton.IsEnabled = !busy;
-        CancelButton.IsEnabled = busy;
+        CancelButton.IsEnabled = busy && process is not null;
         ChooseModelsButton.IsEnabled = !busy;
         RefreshModelsButton.IsEnabled = !busy;
         SourceButton.IsEnabled = !busy;
@@ -191,7 +192,7 @@ public sealed partial class MainWindow : Window
 
     private async void Start_Click(object sender, RoutedEventArgs e)
     {
-        if (process is not null) return;
+        if (process is not null || saving) return;
         if (sourcePath is null || targetPath is null)
         {
             Status.Text = "请选择源人脸照片和目标媒体。";
@@ -314,7 +315,9 @@ public sealed partial class MainWindow : Window
 
     private async void Save_Click(object sender, RoutedEventArgs e)
     {
-        if (resultPath is null) return;
+        if (resultPath is not { } path || saving || process is not null) return;
+        saving = true;
+        SetBusy(true);
         try
         {
             var picker = new FileSavePicker { SuggestedFileName = "FaceMagic-result" };
@@ -326,15 +329,22 @@ public sealed partial class MainWindow : Window
             if (string.Equals(destination.Path, sourcePath, StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(destination.Path, targetPath, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("不能覆盖输入文件，请选择其他文件名。");
-            StorageFile result = await StorageFile.GetFileFromPathAsync(resultPath);
+            StorageFile result = await StorageFile.GetFileFromPathAsync(path);
             await result.CopyAndReplaceAsync(destination);
             Status.Text = $"已保存：{destination.Path}";
         }
         catch (Exception ex) { Status.Text = $"保存失败：{ex.Message}"; }
+        finally
+        {
+            saving = false;
+            if (closed) DeleteTemp();
+            else SetBusy(false);
+        }
     }
 
     private bool ClearResult()
     {
+        if (saving) return false;
         ResultVideo.Source = null;
         ResultVideo.Visibility = Visibility.Collapsed;
         ResultPreview.Source = null;
@@ -345,6 +355,7 @@ public sealed partial class MainWindow : Window
 
     private bool DeleteTemp()
     {
+        if (saving) return false;
         if (tempDirectory is null) return true;
         try
         {
