@@ -30,6 +30,12 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
+      - name: Verify .NET SDK version
+        shell: pwsh
+        run: |
+          $version = dotnet --version
+          if ($version -notmatch '^8\.') { throw "Expected .NET 8 SDK, found $version" }
+
       - name: Test save destination identity
         run: dotnet run --project windows/tests/FileIdentityTests/FileIdentityTests.csproj -c Release
 
