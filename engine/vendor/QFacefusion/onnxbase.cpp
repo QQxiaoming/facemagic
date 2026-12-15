@@ -1,4 +1,5 @@
 #include "onnxbase.h"
+#include "model_path.h"
 #include <condition_variable>
 #include <mutex>
 
@@ -56,8 +57,8 @@ OnnxBase::OnnxBase(std::string model_path, LoggerCallback logger, void* user_dat
     // Use maximum graph optimization to enable more fusions which may reduce memcpy
     sessionOptions.SetGraphOptimizationLevel(ORT_ENABLE_ALL);
 #if defined(WINDOWS_FACEFUSION_BUILD)
-    std::wstring widestr = std::wstring(model_path.begin(), model_path.end());
-    ort_session = new Session(env, widestr.c_str(), sessionOptions);
+    const auto nativePath = FaceFusionUtils::modelPathFromUtf8(model_path);
+    ort_session = new Session(env, nativePath.c_str(), sessionOptions);
 #endif
 #if defined(LINUX_FACEFUSION_BUILD) || defined(MACOS_FACEFUSION_BUILD) || defined(IOS_FACEFUSION_BUILD)
     ort_session = new Session(env, model_path.c_str(), sessionOptions);

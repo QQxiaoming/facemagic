@@ -1,4 +1,5 @@
 #include "qfacefusion_api.h"
+#include "model_path.h"
 
 #include <iostream>
 
@@ -26,6 +27,14 @@ static cv::Mat referencePasteBack(const cv::Mat &frame, const cv::Mat &crop,
 }
 
 int main() {
+#ifdef _WIN32
+    const auto modelPath = FaceFusionUtils::modelPathFromUtf8(
+        "C:/\xe6\xa8\xa1\xe5\x9e\x8b/model.onnx");
+    if (modelPath.native() != L"C:/\u6a21\u578b/model.onnx") {
+        std::cerr << "UTF-8 model path conversion failed\n";
+        return 1;
+    }
+#endif
     FaceFusion engine(".");
     cv::Mat result;
     cv::Mat empty;
